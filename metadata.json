@@ -1,0 +1,6 @@
+{
+  "name": "PineBench",
+  "description": "Pine Script v5 quantitative trading strategy editor and historical backtesting studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,381 @@
+export interface OHLCVBar {
+  time: number; // Unix seconds
+  date: string; // Formatted YYYY-MM-DD or YYYY-MM-DD HH:mm
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export type MarketDataSource = 'ccxt' | 'yahoo' | 'reference' | 'csv';
+export type CcxtExchangeId = 'binance' | 'okx' | 'kucoin' | 'bybit' | 'bitget' | 'coinbase' | 'kraken';
+export type Timeframe =
+  | '1m'
+  | '3m'
+  | '5m'
+  | '15m'
+  | '30m'
+  | '1h'
+  | '2h'
+  | '4h'
+  | '6h'
+  | '12h'
+  | '1d'
+  | '3d'
+  | '1w'
+  | '1M';
+export type DateRange = '6mo' | '1y' | '2y' | '5y' | 'max';
+
+export interface LiveTickerSnapshot {
+  symbol: string;
+  exchange: string;
+  last: number;
+  bid?: number;
+  ask?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  changePct?: number;
+  quoteVolume?: number;
+  baseVolume?: number;
+  timestamp: number;
+}
+
+export interface MarketDataset {
+  symbol: string;
+  name: string;
+  currency: string;
+  exchange: string;
+  interval: Timeframe;
+  range: DateRange | 'custom';
+  source: MarketDataSource;
+  bars: OHLCVBar[];
+  notice?: string;
+}
+
+export type PineInputType = 'int' | 'float' | 'bool' | 'string' | 'source';
+
+export interface PineInputDef {
+  varName: string;
+  type: PineInputType;
+  title: string;
+  defaultValue: number | boolean | string;
+  minval?: number;
+  maxval?: number;
+  step?: number;
+  options?: string[];
+  group?: string;
+  line: number;
+}
+
+export type PineInputOverrides = Record<string, number | boolean | string>;
+
+export interface StrategyConfig {
+  title: string;
+  shorttitle: string;
+  pineVersion: 5 | 6;
+  isIndicator: boolean;
+  overlay: boolean;
+  initialCapital: number;
+  defaultQtyType: 'percent_of_equity' | 'fixed' | 'cash';
+  defaultQtyValue: number;
+  commissionType: 'percent' | 'cash_per_order' | 'cash_per_contract';
+  commissionValue: number;
+  slippage: number; // in bps or ticks simplified as price ticks / 0.01% when > 0
+  pyramiding: number;
+  processOrdersOnClose: boolean;
+  marginLong?: number;
+  marginShort?: number;
+  fillOrdersOnStandardOhlc?: boolean;
+}
+
+export interface PlotSeries {
+  id: string;
+  title: string;
+  color: string;
+  linewidth: number;
+  style: 'line' | 'linebr' | 'stepline' | 'histogram' | 'circles' | 'area';
+  overlay: boolean;
+  values: Array<number | null>;
+}
+
+export type DrawingTool =
+  | 'crosshair'
+  | 'trendline'
+  | 'ray'
+  | 'extline'
+  | 'hline'
+  | 'hray'
+  | 'vline'
+  | 'crossline'
+  | 'channel'
+  | 'fib'
+  | 'fibext'
+  | 'pitchfork'
+  | 'longpos'
+  | 'shortpos'
+  | 'pricerange'
+  | 'daterange'
+  | 'measure'
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'path'
+  | 'brush'
+  | 'highlighter'
+  | 'arrow'
+  | 'text'
+  | 'pricelabel';
+
+export interface ChartDrawing {
+  id: string;
+  type: Exclude<DrawingTool, 'crosshair' | 'measure'>;
+  bar1: number;
+  price1: number;
+  bar2: number;
+  price2: number;
+  bar3?: number;
+  price3?: number;
+  points?: Array<{ bar: number; price: number }>;
+  text?: string;
+  color: string;
+  lineWidth?: number;
+  lineStyle?: 'solid' | 'dashed' | 'dotted';
+  fillOpacity?: number;
+  extendRight?: boolean;
+  locked?: boolean;
+}
+
+export type QuickIndicatorId = 'ema20' | 'ema50' | 'sma200' | 'bb' | 'vwap' | 'rsi' | 'macd';
+
+export interface HLineDef {
+  id: string;
+  price: number;
+  title: string;
+  color: string;
+  linestyle: 'solid' | 'dashed' | 'dotted';
+  overlay: boolean;
+}
+
+export interface PlotShapeDef {
+  id: string;
+  title: string;
+  style: string;
+  location: 'abovebar' | 'belowbar' | 'top' | 'bottom' | 'absolute';
+  color: string;
+  text: string;
+  bars: number[];
+}
+
+export interface BgColorEvent {
+  barIndex: number;
+  color: string;
+}
+
+export interface TradeRecord {
+  id: number;
+  entryId: string;
+  exitId: string;
+  direction: 'long' | 'short';
+  entryBar: number;
+  entryTime: number;
+  entryDate: string;
+  entryPrice: number;
+  exitBar: number;
+  exitTime: number;
+  exitDate: string;
+  exitPrice: number;
+  qty: number;
+  entryValue: number;
+  commission: number;
+  grossPnl: number;
+  netPnl: number;
+  returnPct: number;
+  cumPnl: number;
+  cumReturnPct: number;
+  barsHeld: number;
+  mfePct: number; // Max favorable excursion
+  maePct: number; // Max adverse excursion
+  entryComment: string;
+  exitComment: string;
+  isOpen: boolean;
+}
+
+export interface EquityPoint {
+  barIndex: number;
+  time: number;
+  date: string;
+  equity: number;
+  buyHoldEquity: number;
+  drawdownPct: number;
+  drawdownAbs: number;
+  returnPct: number;
+  buyHoldReturnPct: number;
+  positionQty: number;
+}
+
+export interface MonthlyReturnCell {
+  year: number;
+  month: number; // 0-11
+  returnPct: number;
+}
+
+export interface SideBreakdown {
+  totalTrades: number;
+  winningTrades: number;
+  losingTrades: number;
+  evenTrades: number;
+  winRatePct: number;
+  netProfit: number;
+  netProfitPct: number;
+  grossProfit: number;
+  grossLoss: number;
+  profitFactor: number;
+  avgTrade: number;
+  avgTradePct: number;
+  avgWin: number;
+  avgWinPct: number;
+  avgLoss: number;
+  avgLossPct: number;
+  largestWin: number;
+  largestLoss: number;
+  payoffRatio: number;
+  expectancy: number;
+  avgBarsInTrade: number;
+  avgBarsWinning: number;
+  avgBarsLosing: number;
+  maxConsecWins: number;
+  maxConsecLosses: number;
+  totalCommission: number;
+}
+
+export interface BacktestMetrics {
+  initialCapital: number;
+  finalEquity: number;
+  netProfit: number;
+  netProfitPct: number;
+  buyHoldProfit: number;
+  buyHoldReturnPct: number;
+  alphaPct: number;
+  cagrPct: number;
+  annualizedVolPct: number;
+  maxDrawdownAbs: number;
+  maxDrawdownPct: number;
+  maxDrawdownStart: string;
+  maxDrawdownEnd: string;
+  maxRunupAbs: number;
+  maxRunupPct: number;
+  sharpeRatio: number;
+  sortinoRatio: number;
+  calmarRatio: number;
+  timeInMarketPct: number;
+  openPositionPnl: number;
+  all: SideBreakdown;
+  long: SideBreakdown;
+  short: SideBreakdown;
+  monthlyReturns: MonthlyReturnCell[];
+}
+
+export interface DiagnosticMessage {
+  severity: 'error' | 'warning' | 'info';
+  line: number;
+  column: number;
+  message: string;
+}
+
+export interface BacktestResult {
+  ok: boolean;
+  executionMs: number;
+  config: StrategyConfig;
+  inputs: PineInputDef[];
+  appliedInputValues: PineInputOverrides;
+  plots: PlotSeries[];
+  hlines: HLineDef[];
+  plotShapes: PlotShapeDef[];
+  bgColors: BgColorEvent[];
+  trades: TradeRecord[];
+  equityCurve: EquityPoint[];
+  metrics: BacktestMetrics;
+  diagnostics: DiagnosticMessage[];
+}
+
+export interface SavedStrategy {
+  id: string;
+  name: string;
+  description: string;
+  category: 'Momentum' | 'Mean Reversion' | 'Volatility' | 'Trend' | 'Custom';
+  code: string;
+  builtIn: boolean;
+  updatedAt: number;
+  defaultSymbol?: string;
+  lastSummary?: {
+    symbol: string;
+    netProfitPct: number;
+    sharpeRatio: number;
+    maxDrawdownPct: number;
+    totalTrades: number;
+    winRatePct: number;
+  };
+}
+
+export interface SweepPoint {
+  param1Value: number;
+  param2Value?: number;
+  netProfitPct: number;
+  sharpeRatio: number;
+  maxDrawdownPct: number;
+  profitFactor: number;
+  winRatePct: number;
+  totalTrades: number;
+  score: number;
+}
+
+export interface ManualTrade {
+  id: number;
+  symbol: string;
+  direction: 'long' | 'short';
+  entryBar: number;
+  entryDate: string;
+  entryPrice: number;
+  exitBar: number;
+  exitDate: string;
+  exitPrice: number;
+  sizeUsd: number;
+  qty: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  commission: number;
+  netPnl: number;
+  returnPct: number;
+  reason: 'Manual' | 'SL' | 'TP' | 'Reverse' | 'End';
+  note: string;
+  isOpen: boolean;
+}
+
+export interface ManualBacktestState {
+  symbol: string;
+  initialCapital: number;
+  sizePct: number;
+  stopLossPct: number; // 0 = disabled
+  takeProfitPct: number; // 0 = disabled
+  feePct: number;
+  barIndex: number; // current replay bar pointer (1..bars.length)
+  showStrategySignals: boolean;
+  trades: ManualTrade[];
+}
+
+export interface SavedWorkspace {
+  id: string;
+  name: string;
+  mode: 'auto' | 'manual';
+  pairs: string[];
+  exchange: CcxtExchangeId;
+  timeframe: Timeframe;
+  strategyId: string;
+  startDate: string;
+  endDate: string;
+  manual: ManualBacktestState;
+  updatedAt: number;
+}
+
