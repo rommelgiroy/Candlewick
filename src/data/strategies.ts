@@ -243,6 +243,46 @@ if ta.crossunder(close, maVal)
 plot(maVal, title="EMA", color=#2962ff, linewidth=2)
 `;
 
+export const NEW_INDICATOR_OVERLAY_TEMPLATE = `//@version=6
+indicator("Custom Indicator", overlay=true)
+
+// Indicator inputs
+fastLen = input.int(9, "Fast EMA", minval=2, maxval=100, step=1)
+slowLen = input.int(21, "Slow EMA", minval=5, maxval=200, step=1)
+
+// Calculate indicator lines
+fastEma = ta.ema(close, fastLen)
+slowEma = ta.ema(close, slowLen)
+
+// Visual signals
+bullCross = ta.crossover(fastEma, slowEma)
+bearCross = ta.crossunder(fastEma, slowEma)
+
+plot(fastEma, title="Fast EMA", color=#2962ff, linewidth=2)
+plot(slowEma, title="Slow EMA", color=#ff9800, linewidth=2)
+plotshape(bullCross, title="Bull Cross", style=shape.triangleup, location=location.belowbar, color=#089981, size=size.small)
+plotshape(bearCross, title="Bear Cross", style=shape.triangledown, location=location.abovebar, color=#f23645, size=size.small)
+`;
+
+export const NEW_INDICATOR_OSCILLATOR_TEMPLATE = `//@version=6
+indicator("Custom Oscillator", overlay=false)
+
+// Oscillator inputs
+rsiLen = input.int(14, "RSI Length", minval=2, maxval=100, step=1)
+obLvl  = input.int(70, "Overbought", minval=55, maxval=95, step=1)
+osLvl  = input.int(30, "Oversold", minval=5, maxval=45, step=1)
+
+// Calculate oscillator
+rsiVal = ta.rsi(close, rsiLen)
+rsiMa  = ta.sma(rsiVal, 9)
+
+hline(obLvl, "Overbought", color=#f23645)
+hline(50, "Midline", color=#787b86)
+hline(osLvl, "Oversold", color=#089981)
+plot(rsiVal, title="RSI", color=#a855f7, linewidth=2)
+plot(rsiMa, title="Signal", color=#ff9800, linewidth=1)
+`;
+
 export interface PineReferenceItem {
   category: 'Pine v6 Features' | 'Strategy' | 'Technical Analysis' | 'Arrays & Loops' | 'Visuals' | 'Inputs';
   signature: string;

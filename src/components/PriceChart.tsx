@@ -13,21 +13,23 @@ import {
   Type,
   Eye,
   EyeOff,
+  Settings,
   X,
 } from 'lucide-react';
 import { isIntradayTimeframe, timeframeToSeconds } from '../data/marketData';
 import type {
   BgColorEvent,
   ChartDrawing,
+  ChartSettings,
   DrawingTool,
   HLineDef,
   OHLCVBar,
   PlotSeries,
   PlotShapeDef,
-  QuickIndicatorId,
   Timeframe,
   TradeRecord,
 } from '../types/trading';
+import { DEFAULT_CHART_SETTINGS } from './ChartSettingsModal';
 import {
   DRAWING_COLORS,
   hitTestDrawings,
@@ -36,9 +38,28 @@ import {
 } from './chartDrawings';
 
 export interface QuickIndicatorChip {
-  id: QuickIndicatorId;
+  id: string;
   label: string;
   color: string;
+  visible: boolean;
+}
+
+export interface ChartPositionOverlay {
+  id: number;
+  side: 'long' | 'short';
+  entryPrice: number;
+  qty: number;
+  sizeUsd: number;
+  stopLoss?: number;
+  takeProfit?: number;
+}
+
+interface PositionHitTarget {
+  kind: 'sl' | 'tp' | 'sl-remove' | 'tp-remove' | 'entry-close' | 'spawn-sl' | 'spawn-tp';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
 }
 
 interface PriceChartProps {
@@ -72,7 +93,14 @@ interface PriceChartProps {
   onToggleStrategyVisible?: () => void;
   onRemoveStrategy?: () => void;
   quickIndicatorChips?: QuickIndicatorChip[];
-  onRemoveQuickIndicator?: (id: QuickIndicatorId) => void;
+  onToggleQuickIndicatorVisible?: (id: string) => void;
+  onOpenQuickIndicatorSettings?: (id: string) => void;
+  onRemoveQuickIndicator?: (id: string) => void;
+  positionOverlay?: ChartPositionOverlay | null;
+  onUpdatePositionSlTp?: (positionId: number, stopLoss?: number, takeProfit?: number) => void;
+  onClosePosition?: (positionId: number) => void;
+  chartSettings?: ChartSettings;
+  onOpenChartSettings?: () => void;
 }
 
 interface CameraState {
@@ -92,7 +120,8 @@ type DragMode =
   | { kind: 'xaxis'; startX: number; origStart: number; origEnd: number; anchorBar: number }
   | { kind: 'drawing-move'; id: string; startBar: number; startPrice: number; orig: ChartDrawing }
   | { kind: 'drawing-handle'; id: string; part: DrawingHitPart; orig: ChartDrawing }
-  | { kind: 'brush'; points: Array<{ bar: number; price: number }> };
+  | { kind: 'brush'; points: Array<{ bar: number; price: number }> }
+  | { kind: 'position-sl' | 'position-tp'; posId: number; currentPrice: number };
 
 const PAD_LEFT = 8;
 const PAD_RIGHT = 78;
@@ -134,6 +163,18 @@ function formatPrice(val: number): string {
   return val.toFixed(6);
 }
 
+function hexAlpha(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(8, 153, 129, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
+    return `rgba(8, 153, 129, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export const PriceChart: React.FC<PriceChartProps> = ({
   symbol,
   bars,
@@ -165,8 +206,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   onToggleStrategyVisible,
   onRemoveStrategy,
   quickIndicatorChips = [],
+  onToggleQuickIndicatorVisible,
+  onOpenQuickIndicatorSettings,
   onRemoveQuickIndicator,
+  positionOverlay = null,
+  onUpdatePositionSlTp,
+  onClosePosition,
+  chartSettings,
+  onOpenChartSettings,
 }) => {
+  const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -216,6 +265,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchDistRef = useRef<number | null>(null);
   const legendRafRef = useRef<number | null>(null);
+  const posHitTargetsRef = useRef<PositionHitTarget[]>([]);
+  const posHoverKindRef = useRef<PositionHitTarget['kind'] | null>(null);
+  const posDragPreviewRef = useRef<{ kind: 'sl' | 'tp'; price: number } | null>(null);
 
   // Keep latest props in a ref so rAF loop & native wheel listener never capture stale closures
   const dataRef = useRef({
@@ -242,6 +294,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onUpdateDrawing,
     onDeleteDrawing,
     onFinishTool,
+    positionOverlay,
+    onUpdatePositionSlTp,
+    onClosePosition,
+    chartSettings: activeSettings,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
@@ -275,6 +331,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onUpdateDrawing,
     onDeleteDrawing,
     onFinishTool,
+    positionOverlay,
+    onUpdatePositionSlTp,
+    onClosePosition,
+    chartSettings: activeSettings,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
@@ -328,6 +388,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const fallback = bArr[bArr.length - 1]?.close ?? 100;
         minP = fallback * 0.95;
         maxP = fallback * 1.05;
+      }
+      // Keep open position entry / SL / TP visible in auto-scale when not actively dragging
+      const pos = dataRef.current.positionOverlay;
+      const isDraggingBracket =
+        dragRef.current.kind === 'position-sl' || dragRef.current.kind === 'position-tp';
+      if (pos && !isDraggingBracket && Number.isFinite(minP) && Number.isFinite(maxP) && maxP > minP) {
+        const span = maxP - minP;
+        const preview = posDragPreviewRef.current;
+        const slVal = preview?.kind === 'sl' ? preview.price : pos.stopLoss;
+        const tpVal = preview?.kind === 'tp' ? preview.price : pos.takeProfit;
+        for (const pVal of [pos.entryPrice, slVal, tpVal]) {
+          if (typeof pVal === 'number' && Number.isFinite(pVal) && pVal > 0) {
+            if (pVal >= minP - span * 2.5 && pVal <= maxP + span * 2.5) {
+              if (pVal < minP) minP = pVal;
+              if (pVal > maxP) maxP = pVal;
+            }
+          }
+        }
       }
       const pad = (maxP - minP) * 0.1;
       minP -= pad;
@@ -425,6 +503,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       isReplayActive: replay,
       chartType: cType,
       hideDrawings: hideAll,
+      positionOverlay: posOverlay,
+      chartSettings: cs,
     } = dataRef.current;
 
     const g = getCoords();
@@ -440,15 +520,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // TradingView Palette
+    // TradingView Palette (live Chart Settings aware)
     const bg = dark ? '#131722' : '#ffffff';
     const grid = dark ? 'rgba(42, 46, 57, 0.7)' : 'rgba(224, 227, 235, 0.85)';
     const divider = dark ? '#2a2e39' : '#e0e3eb';
     const textMuted = dark ? '#787b86' : '#5d606b';
-    const bull = '#089981';
-    const bear = '#f23645';
-    const volBull = dark ? 'rgba(8, 153, 129, 0.28)' : 'rgba(8, 153, 129, 0.22)';
-    const volBear = dark ? 'rgba(242, 54, 69, 0.28)' : 'rgba(242, 54, 69, 0.22)';
+    const bull = cs.bullColor;
+    const bear = cs.bearColor;
+    const volBull = hexAlpha(bull, dark ? 0.28 : 0.22);
+    const volBear = hexAlpha(bear, dark ? 0.28 : 0.22);
     const crosshairColor = dark ? 'rgba(120, 123, 134, 0.72)' : 'rgba(93, 96, 107, 0.65)';
     const badgeBg = dark ? '#2a2e39' : '#131722';
 
@@ -466,10 +546,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     for (const tick of yTicks) {
       const y = Math.round(g.yAt(tick)) + 0.5;
       if (y < PAD_TOP || y > priceBottom) continue;
-      ctx.beginPath();
-      ctx.moveTo(PAD_LEFT, y);
-      ctx.lineTo(rightEdge, y);
-      ctx.stroke();
+      if (cs.showGrid) {
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+      }
 
       ctx.fillStyle = textMuted;
       ctx.textAlign = 'left';
@@ -480,14 +562,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // Vertical grid lines
     const xStep = Math.max(1, Math.round(g.count / Math.max(4, Math.floor(g.plotW / 120))));
     const firstGridBar = Math.floor(g.start / xStep) * xStep;
-    ctx.strokeStyle = grid;
-    for (let i = firstGridBar; i <= Math.ceil(g.end); i += xStep) {
-      const x = Math.round(g.xAt(i)) + 0.5;
-      if (x < PAD_LEFT || x > rightEdge) continue;
-      ctx.beginPath();
-      ctx.moveTo(x, PAD_TOP);
-      ctx.lineTo(x, g.h - PAD_BOTTOM);
-      ctx.stroke();
+    if (cs.showGrid) {
+      ctx.strokeStyle = grid;
+      for (let i = firstGridBar; i <= Math.ceil(g.end); i += xStep) {
+        const x = Math.round(g.xAt(i)) + 0.5;
+        if (x < PAD_LEFT || x > rightEdge) continue;
+        ctx.beginPath();
+        ctx.moveTo(x, PAD_TOP);
+        ctx.lineTo(x, g.h - PAD_BOTTOM);
+        ctx.stroke();
+      }
     }
 
     // Right price scale & bottom time scale divider lines
@@ -516,7 +600,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     // 3. Volume histogram
-    if (g.maxVol > 0) {
+    if (cs.showVolume && g.maxVol > 0) {
       const volMaxH = g.priceH * 0.2;
       const barW = Math.max(1, g.stepX * 0.72);
       for (let i = g.iStart; i <= g.iEnd; i++) {
@@ -616,6 +700,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       for (const bi of ps.bars) {
         if (bi < g.iStart || bi > g.iEnd) continue;
         const b = bArr[bi];
+        if (!b) continue;
         const x = g.xAt(bi);
         const below = ps.location === 'belowbar';
         const y = below ? g.yAt(b.low) + 14 : g.yAt(b.high) - 14;
@@ -635,38 +720,40 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     // 8. Trade execution markers
-    for (const tr of trArr) {
-      const isFocused = focusId === tr.id;
-      const win = tr.netPnl >= 0;
-      if (tr.entryBar >= g.iStart && tr.entryBar <= g.iEnd) {
-        const x = g.xAt(tr.entryBar);
-        const isLong = tr.direction === 'long';
-        const y = isLong ? g.yAt(bArr[tr.entryBar].low) + 15 : g.yAt(bArr[tr.entryBar].high) - 15;
-        const sz = isFocused ? 7.5 : 5.5;
-        ctx.fillStyle = isLong ? '#2962ff' : '#f23645';
-        ctx.beginPath();
-        if (isLong) {
-          ctx.moveTo(x, y - sz);
-          ctx.lineTo(x - sz, y + sz);
-          ctx.lineTo(x + sz, y + sz);
-        } else {
-          ctx.moveTo(x, y + sz);
-          ctx.lineTo(x - sz, y - sz);
-          ctx.lineTo(x + sz, y - sz);
+    if (cs.showTradeMarkers) {
+      for (const tr of trArr) {
+        const isFocused = focusId === tr.id;
+        const win = tr.netPnl >= 0;
+        if (tr.entryBar >= g.iStart && tr.entryBar <= g.iEnd) {
+          const x = g.xAt(tr.entryBar);
+          const isLong = tr.direction === 'long';
+          const y = isLong ? g.yAt(bArr[tr.entryBar].low) + 15 : g.yAt(bArr[tr.entryBar].high) - 15;
+          const sz = isFocused ? 7.5 : 5.5;
+          ctx.fillStyle = isLong ? '#2962ff' : bear;
+          ctx.beginPath();
+          if (isLong) {
+            ctx.moveTo(x, y - sz);
+            ctx.lineTo(x - sz, y + sz);
+            ctx.lineTo(x + sz, y + sz);
+          } else {
+            ctx.moveTo(x, y + sz);
+            ctx.lineTo(x - sz, y - sz);
+            ctx.lineTo(x + sz, y - sz);
+          }
+          ctx.closePath();
+          ctx.fill();
         }
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (!tr.isOpen && tr.exitBar >= g.iStart && tr.exitBar <= g.iEnd) {
-        const x = g.xAt(tr.exitBar);
-        const y = tr.direction === 'long' ? g.yAt(bArr[tr.exitBar].high) - 12 : g.yAt(bArr[tr.exitBar].low) + 12;
-        ctx.fillStyle = win ? bull : bear;
-        ctx.beginPath();
-        ctx.arc(x, y, isFocused ? 5.5 : 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = bg;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+        if (!tr.isOpen && tr.exitBar >= g.iStart && tr.exitBar <= g.iEnd) {
+          const x = g.xAt(tr.exitBar);
+          const y = tr.direction === 'long' ? g.yAt(bArr[tr.exitBar].high) - 12 : g.yAt(bArr[tr.exitBar].low) + 12;
+          ctx.fillStyle = win ? bull : bear;
+          ctx.beginPath();
+          ctx.arc(x, y, isFocused ? 5.5 : 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = bg;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
       }
     }
 
@@ -853,6 +940,242 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
+    // 9.5. Interactive Paper Position Bracket (Entry, draggable SL & TP lines)
+    posHitTargetsRef.current = [];
+    if (posOverlay) {
+      const roundTagPx = (p: number) => {
+        if (Math.abs(p) >= 1000) return p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (Math.abs(p) >= 1) return p.toFixed(3);
+        if (Math.abs(p) >= 0.01) return p.toFixed(5);
+        return p.toFixed(7);
+      };
+      const fmtUsd = (val: number) =>
+        `${val >= 0 ? '+' : '-'}$${Math.abs(val) >= 1000 ? Math.abs(val).toLocaleString('en-US', { maximumFractionDigits: 0 }) : Math.abs(val).toFixed(2)}`;
+      const lastPx = bArr[bArr.length - 1]?.close ?? posOverlay.entryPrice;
+      const preview = posDragPreviewRef.current;
+      const activeSl = preview?.kind === 'sl' ? preview.price : posOverlay.stopLoss;
+      const activeTp = preview?.kind === 'tp' ? preview.price : posOverlay.takeProfit;
+      const isLong = posOverlay.side === 'long';
+      const entryCol = isLong ? '#2962ff' : '#ff9800';
+      const entryY = Math.round(g.yAt(posOverlay.entryPrice)) + 0.5;
+      const hoverKind = posHoverKindRef.current;
+      const draggingKind =
+        dragRef.current.kind === 'position-sl'
+          ? 'sl'
+          : dragRef.current.kind === 'position-tp'
+            ? 'tp'
+            : null;
+
+      // Subtle shaded risk / reward bands when hovering or dragging SL/TP
+      if (draggingKind || hoverKind === 'sl' || hoverKind === 'tp') {
+        if (activeSl && activeSl > 0) {
+          const sy = g.yAt(activeSl);
+          const yTop = Math.max(PAD_TOP, Math.min(entryY, sy));
+          const yBot = Math.min(priceBottom, Math.max(entryY, sy));
+          if (yBot > yTop) {
+            ctx.fillStyle = 'rgba(242, 54, 69, 0.08)';
+            ctx.fillRect(PAD_LEFT, yTop, rightEdge - PAD_LEFT, yBot - yTop);
+          }
+        }
+        if (activeTp && activeTp > 0) {
+          const ty = g.yAt(activeTp);
+          const yTop = Math.max(PAD_TOP, Math.min(entryY, ty));
+          const yBot = Math.min(priceBottom, Math.max(entryY, ty));
+          if (yBot > yTop) {
+            ctx.fillStyle = 'rgba(8, 153, 129, 0.08)';
+            ctx.fillRect(PAD_LEFT, yTop, rightEdge - PAD_LEFT, yBot - yTop);
+          }
+        }
+      }
+
+      const drawPillButton = (
+        text: string,
+        x: number,
+        cy: number,
+        bg: string,
+        fg: string,
+        borderCol: string,
+        h = 18,
+        padX = 6
+      ) => {
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = ctx.measureText(text).width;
+        const bw = tw + padX * 2;
+        const by = cy - h / 2;
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x, by, bw, h, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x + padX, cy + 0.5);
+        return { x1: x, y1: by, x2: x + bw, y2: by + h, width: bw };
+      };
+
+      const drawOrderBracketLine = (kind: 'sl' | 'tp', priceVal: number) => {
+        const y = Math.round(g.yAt(priceVal)) + 0.5;
+        if (y < PAD_TOP || y > priceBottom) return;
+        const isSl = kind === 'sl';
+        const col = isSl ? '#f23645' : '#089981';
+        const isHot = hoverKind === kind || hoverKind === (isSl ? 'sl-remove' : 'tp-remove') || draggingKind === kind;
+        const pnl = isLong
+          ? (priceVal - posOverlay.entryPrice) * posOverlay.qty
+          : (posOverlay.entryPrice - priceVal) * posOverlay.qty;
+        const pct = posOverlay.sizeUsd > 0 ? (pnl / posOverlay.sizeUsd) * 100 : 0;
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isHot ? 1.8 : 1.2;
+        ctx.setLineDash(isHot ? [] : [5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.restore();
+
+        // Register full horizontal line hit zone for easy dragging (±7px)
+        posHitTargetsRef.current.push({
+          kind,
+          x1: PAD_LEFT,
+          y1: y - 7,
+          x2: rightEdge,
+          y2: y + 7,
+        });
+
+        // Tag pill on the chart left-center showing SL/TP + est. P&L + drag hint
+        const tagLabel = `${isSl ? 'SL' : 'TP'} ${roundTagPx(priceVal)}  ${fmtUsd(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+        const tagBg = isHot ? col : dark ? '#1e222d' : '#ffffff';
+        const tagFg = isHot ? '#ffffff' : col;
+        const tagX = PAD_LEFT + 10;
+        const pill = drawPillButton(tagLabel, tagX, y, tagBg, tagFg, col, 18, 7);
+
+        // Close/remove button right next to pill
+        const remRect = drawPillButton(
+          '×',
+          pill.x2 + 2,
+          y,
+          dark ? '#1e222d' : '#ffffff',
+          col,
+          col,
+          18,
+          5
+        );
+        // Push remove target BEFORE line target so × clicks win over drag
+        posHitTargetsRef.current.unshift({
+          kind: isSl ? 'sl-remove' : 'tp-remove',
+          x1: remRect.x1,
+          y1: remRect.y1,
+          x2: remRect.x2,
+          y2: remRect.y2,
+        });
+
+        // Right Y-axis price tag
+        const boxH = 17;
+        const boxY = Math.max(PAD_TOP, Math.min(priceBottom - boxH, y - boxH / 2));
+        ctx.fillStyle = col;
+        ctx.fillRect(rightEdge, boxY, PAD_RIGHT, boxH);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(roundTagPx(priceVal), rightEdge + PAD_RIGHT / 2, boxY + boxH / 2 + 0.5);
+      };
+
+      // Draw SL and TP lines first (so Entry tag renders cleanly on top if near)
+      if (activeSl && activeSl > 0) drawOrderBracketLine('sl', activeSl);
+      if (activeTp && activeTp > 0) drawOrderBracketLine('tp', activeTp);
+
+      // Draw Entry line + unrealized P&L + drag-out SL/TP buttons + close ×
+      if (entryY >= PAD_TOP && entryY <= priceBottom) {
+        ctx.save();
+        ctx.strokeStyle = entryCol;
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, entryY);
+        ctx.lineTo(rightEdge, entryY);
+        ctx.stroke();
+        ctx.restore();
+
+        const uPnl = isLong
+          ? (lastPx - posOverlay.entryPrice) * posOverlay.qty
+          : (posOverlay.entryPrice - lastPx) * posOverlay.qty;
+        const entryLabel = `${posOverlay.side.toUpperCase()} ${roundTagPx(posOverlay.entryPrice)}  ${fmtUsd(uPnl)}`;
+        let curX = PAD_LEFT + 10;
+        const ePill = drawPillButton(entryLabel, curX, entryY, entryCol, '#ffffff', entryCol, 19, 7);
+        curX = ePill.x2 + 2;
+
+        // If SL is not set yet, offer drag-out "+ SL" handle
+        if ((!activeSl || activeSl <= 0) && dataRef.current.onUpdatePositionSlTp) {
+          const slBtn = drawPillButton(
+            '+ SL',
+            curX,
+            entryY,
+            hoverKind === 'spawn-sl' ? '#f23645' : dark ? '#1e222d' : '#ffffff',
+            hoverKind === 'spawn-sl' ? '#ffffff' : '#f23645',
+            '#f23645',
+            19,
+            6
+          );
+          posHitTargetsRef.current.unshift({
+            kind: 'spawn-sl',
+            x1: slBtn.x1,
+            y1: slBtn.y1,
+            x2: slBtn.x2,
+            y2: slBtn.y2,
+          });
+          curX = slBtn.x2 + 2;
+        }
+
+        // If TP is not set yet, offer drag-out "+ TP" handle
+        if ((!activeTp || activeTp <= 0) && dataRef.current.onUpdatePositionSlTp) {
+          const tpBtn = drawPillButton(
+            '+ TP',
+            curX,
+            entryY,
+            hoverKind === 'spawn-tp' ? '#089981' : dark ? '#1e222d' : '#ffffff',
+            hoverKind === 'spawn-tp' ? '#ffffff' : '#089981',
+            '#089981',
+            19,
+            6
+          );
+          posHitTargetsRef.current.unshift({
+            kind: 'spawn-tp',
+            x1: tpBtn.x1,
+            y1: tpBtn.y1,
+            x2: tpBtn.x2,
+            y2: tpBtn.y2,
+          });
+          curX = tpBtn.x2 + 2;
+        }
+
+        // Quick Close button
+        if (dataRef.current.onClosePosition) {
+          const closeBtn = drawPillButton(
+            '×',
+            curX,
+            entryY,
+            hoverKind === 'entry-close' ? '#f23645' : dark ? '#1e222d' : '#ffffff',
+            hoverKind === 'entry-close' ? '#ffffff' : dark ? '#d1d4dc' : '#131722',
+            entryCol,
+            19,
+            6
+          );
+          posHitTargetsRef.current.unshift({
+            kind: 'entry-close',
+            x1: closeBtn.x1,
+            y1: closeBtn.y1,
+            x2: closeBtn.x2,
+            y2: closeBtn.y2,
+          });
+        }
+      }
+    }
+
     // 10. Live Last Price dashed line & TradingView Countdown Badge
     const lastBar = bArr[bArr.length - 1];
     if (lastBar) {
@@ -877,7 +1200,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.stroke();
         ctx.restore();
 
-        const showCountdown = Boolean(countdownRef.current && live && !replay);
+        const showCountdown = Boolean(cs.showCountdown && countdownRef.current && live && !replay);
         const boxH = showCountdown ? 31 : 18;
         const boxY = Math.max(PAD_TOP, Math.min(priceBottom - boxH, ly - boxH / 2));
 
@@ -1009,7 +1332,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (hover && dragRef.current.kind !== 'pan' && dragRef.current.kind !== 'yaxis') {
       const cx = Math.round(g.xAt(hover.barFloat)) + 0.5;
       const inPlot = hover.x >= PAD_LEFT && hover.x <= rightEdge && hover.y >= PAD_TOP && hover.y <= g.h - PAD_BOTTOM;
-      if (inPlot) {
+      if (inPlot && cs.showCrosshair) {
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = crosshairColor;
@@ -1110,7 +1433,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Re-render whenever React data props update
   useEffect(() => {
     scheduleRender();
-  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, scheduleRender]);
+  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, activeSettings, scheduleRender]);
 
   // Symbol/timeframe camera reset (preserve zoom & position during live ticks and replay!)
   const prevKeyRef = useRef(`${symbol}:${timeframe}`);
@@ -1391,6 +1714,47 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     // 3. Crosshair / Select / Pan mode
     if (tool === 'crosshair') {
+      // 3a. Interactive Position SL/TP/Entry bracket hit-testing (highest priority on main price pane)
+      const posObj = dataRef.current.positionOverlay;
+      if (posObj && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
+        const hitTarget = posHitTargetsRef.current.find(
+          (t) => x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2
+        );
+        if (hitTarget) {
+          if (hitTarget.kind === 'sl-remove') {
+            dataRef.current.onUpdatePositionSlTp?.(posObj.id, undefined, posObj.takeProfit);
+            scheduleRender();
+            return;
+          }
+          if (hitTarget.kind === 'tp-remove') {
+            dataRef.current.onUpdatePositionSlTp?.(posObj.id, posObj.stopLoss, undefined);
+            scheduleRender();
+            return;
+          }
+          if (hitTarget.kind === 'entry-close') {
+            dataRef.current.onClosePosition?.(posObj.id);
+            scheduleRender();
+            return;
+          }
+          if (hitTarget.kind === 'sl' || hitTarget.kind === 'spawn-sl') {
+            const rawPx = hitTarget.kind === 'spawn-sl' ? g.priceFromY(y) : (posObj.stopLoss ?? g.priceFromY(y));
+            posDragPreviewRef.current = { kind: 'sl', price: rawPx };
+            dragRef.current = { kind: 'position-sl', posId: posObj.id, currentPrice: rawPx };
+            setCursorCss('ns-resize');
+            scheduleRender();
+            return;
+          }
+          if (hitTarget.kind === 'tp' || hitTarget.kind === 'spawn-tp') {
+            const rawPx = hitTarget.kind === 'spawn-tp' ? g.priceFromY(y) : (posObj.takeProfit ?? g.priceFromY(y));
+            posDragPreviewRef.current = { kind: 'tp', price: rawPx };
+            dragRef.current = { kind: 'position-tp', posId: posObj.id, currentPrice: rawPx };
+            setCursorCss('ns-resize');
+            scheduleRender();
+            return;
+          }
+        }
+      }
+
       if (!dataRef.current.hideDrawings) {
         const hit = hitTestDrawings(
           dataRef.current.drawings,
@@ -1707,6 +2071,30 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
+    if (drag.kind === 'position-sl' || drag.kind === 'position-tp') {
+      const rawP = g.priceFromY(Math.max(PAD_TOP, Math.min(PAD_TOP + g.priceH, y)));
+      if (Number.isFinite(rawP) && rawP > 0) {
+        const decimals = Math.abs(rawP) >= 1000 ? 2 : Math.abs(rawP) >= 1 ? 3 : Math.abs(rawP) >= 0.01 ? 5 : 7;
+        const rounded = Number(rawP.toFixed(decimals));
+        drag.currentPrice = rounded;
+        posDragPreviewRef.current = {
+          kind: drag.kind === 'position-sl' ? 'sl' : 'tp',
+          price: rounded,
+        };
+        const posObj = dataRef.current.positionOverlay;
+        if (posObj) {
+          dataRef.current.onUpdatePositionSlTp?.(
+            drag.posId,
+            drag.kind === 'position-sl' ? rounded : posObj.stopLoss,
+            drag.kind === 'position-tp' ? rounded : posObj.takeProfit
+          );
+        }
+        setCursorCss('ns-resize');
+        scheduleRender();
+      }
+      return;
+    }
+
     const pt = resolvePoint(x, y, e.ctrlKey || e.metaKey);
 
     if (drag.kind === 'brush') {
@@ -1780,26 +2168,50 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const rightEdge = g.w - PAD_RIGHT;
     if (x > rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
       hoveredDrawingIdRef.current = null;
+      posHoverKindRef.current = null;
       setCursorCss('ns-resize');
     } else if (y > g.h - PAD_BOTTOM && x <= rightEdge) {
       hoveredDrawingIdRef.current = null;
+      posHoverKindRef.current = null;
       setCursorCss('ew-resize');
-    } else if (dataRef.current.activeTool === 'crosshair' && !dataRef.current.hideDrawings) {
-      const hit = hitTestDrawings(
-        dataRef.current.drawings,
-        x,
-        y,
-        selectedId,
-        g.xAt,
-        g.yAt,
-        PAD_LEFT,
-        rightEdge,
-        PAD_TOP,
-        PAD_TOP + g.priceH
-      );
-      hoveredDrawingIdRef.current = hit?.id ?? null;
-      setCursorCss(hit ? (hit.part === 'body' ? 'move' : 'pointer') : 'crosshair');
+    } else if (dataRef.current.activeTool === 'crosshair') {
+      // Check interactive position SL/TP/Entry hover state first
+      const posHit =
+        dataRef.current.positionOverlay && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH
+          ? posHitTargetsRef.current.find((t) => x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2)
+          : undefined;
+      if (posHit) {
+        posHoverKindRef.current = posHit.kind;
+        hoveredDrawingIdRef.current = null;
+        setCursorCss(
+          posHit.kind === 'sl' || posHit.kind === 'tp' || posHit.kind === 'spawn-sl' || posHit.kind === 'spawn-tp'
+            ? 'ns-resize'
+            : 'pointer'
+        );
+      } else {
+        posHoverKindRef.current = null;
+        if (!dataRef.current.hideDrawings) {
+          const hit = hitTestDrawings(
+            dataRef.current.drawings,
+            x,
+            y,
+            selectedId,
+            g.xAt,
+            g.yAt,
+            PAD_LEFT,
+            rightEdge,
+            PAD_TOP,
+            PAD_TOP + g.priceH
+          );
+          hoveredDrawingIdRef.current = hit?.id ?? null;
+          setCursorCss(hit ? (hit.part === 'body' ? 'move' : 'pointer') : 'crosshair');
+        } else {
+          hoveredDrawingIdRef.current = null;
+          setCursorCss('crosshair');
+        }
+      }
     } else {
+      posHoverKindRef.current = null;
       hoveredDrawingIdRef.current = null;
       setCursorCss(dataRef.current.activeTool === 'text' ? 'text' : 'crosshair');
     }
@@ -1841,9 +2253,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         lineWidth: isHigh ? 10 : 2,
         fillOpacity: isHigh ? 0.32 : 1,
       });
+    } else if (drag.kind === 'position-sl' || drag.kind === 'position-tp') {
+      const posObj = dataRef.current.positionOverlay;
+      if (posObj && Number.isFinite(drag.currentPrice) && drag.currentPrice > 0) {
+        dataRef.current.onUpdatePositionSlTp?.(
+          drag.posId,
+          drag.kind === 'position-sl' ? drag.currentPrice : posObj.stopLoss,
+          drag.kind === 'position-tp' ? drag.currentPrice : posObj.takeProfit
+        );
+      }
+      posDragPreviewRef.current = null;
     }
     dragRef.current = { kind: 'none' };
     setCursorCss('crosshair');
+    scheduleRender();
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1971,38 +2394,40 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       {/* Top-Left OHLCV + Interactive Strategy & Quick Indicator Legend */}
       {activeBar && (
         <div className="pointer-events-none absolute top-2 left-3 right-36 flex flex-col gap-1 z-10">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
-            <span className="font-semibold text-[#131722] dark:text-[#d1d4dc]">{symbol}</span>
-            <span className="text-[#787b86]">{activeBar.date}</span>
-            <span className="text-[#787b86]">
-              O <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.open)}</span>
-            </span>
-            <span className="text-[#787b86]">
-              H <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.high)}</span>
-            </span>
-            <span className="text-[#787b86]">
-              L <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.low)}</span>
-            </span>
-            <span className="text-[#787b86]">
-              C{' '}
-              <span className={barDiff >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}>
-                {formatPrice(activeBar.close)} ({barDiff >= 0 ? '+' : ''}
-                {barDiffPct.toFixed(2)}%)
+          {activeSettings.showOhlcLegend && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
+              <span className="font-semibold text-[#131722] dark:text-[#d1d4dc]">{symbol}</span>
+              <span className="text-[#787b86]">{activeBar.date}</span>
+              <span className="text-[#787b86]">
+                O <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.open)}</span>
               </span>
-            </span>
-            {overlayPlots.slice(0, 4).map((pl) => {
-              const v = pl.values[safeLegendIdx];
-              return (
-                <span key={pl.id} className="inline-flex items-center gap-1 text-[#787b86]">
-                  <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: pl.color }} />
-                  <span>{pl.title}</span>
-                  <span className="text-[#131722] dark:text-[#d1d4dc]">
-                    {v !== null && v !== undefined && Number.isFinite(v) ? formatPrice(v) : '—'}
-                  </span>
+              <span className="text-[#787b86]">
+                H <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.high)}</span>
+              </span>
+              <span className="text-[#787b86]">
+                L <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.low)}</span>
+              </span>
+              <span className="text-[#787b86]">
+                C{' '}
+                <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
+                  {formatPrice(activeBar.close)} ({barDiff >= 0 ? '+' : ''}
+                  {barDiffPct.toFixed(2)}%)
                 </span>
-              );
-            })}
-          </div>
+              </span>
+              {overlayPlots.slice(0, 4).map((pl) => {
+                const v = pl.values[safeLegendIdx];
+                return (
+                  <span key={pl.id} className="inline-flex items-center gap-1 text-[#787b86]">
+                    <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: pl.color }} />
+                    <span>{pl.title}</span>
+                    <span className="text-[#131722] dark:text-[#d1d4dc]">
+                      {v !== null && v !== undefined && Number.isFinite(v) ? formatPrice(v) : '—'}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
 
           {/* Interactive Legend Rows: Active Strategy (Eye + Remove) & Quick Indicators */}
           {(strategyOnChart && strategyTitle) || quickIndicatorChips.length > 0 ? (
@@ -2053,8 +2478,41 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   key={chip.id}
                   className="pointer-events-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/80 dark:bg-[#1e222d]/85 border border-[#e0e3eb]/90 dark:border-[#2a2e39] text-[10px] font-mono backdrop-blur-xs"
                 >
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: chip.color }} />
-                  <span className="text-[#131722] dark:text-[#d1d4dc]">{chip.label}</span>
+                  <span
+                    className="w-1.5 h-1.5 rounded-full transition-opacity"
+                    style={{ backgroundColor: chip.color, opacity: chip.visible ? 1 : 0.35 }}
+                  />
+                  <span
+                    className={
+                      chip.visible
+                        ? 'text-[#131722] dark:text-[#d1d4dc]'
+                        : 'text-[#787b86] line-through'
+                    }
+                  >
+                    {chip.label}
+                  </span>
+                  {onToggleQuickIndicatorVisible && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleQuickIndicatorVisible(chip.id)}
+                      title={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
+                      aria-label={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
+                      className="p-0.5 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                    >
+                      {chip.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                    </button>
+                  )}
+                  {onOpenQuickIndicatorSettings && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenQuickIndicatorSettings(chip.id)}
+                      title={`${chip.label} settings`}
+                      aria-label={`${chip.label} settings`}
+                      className="p-0.5 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                    >
+                      <Settings className="w-2.5 h-2.5" />
+                    </button>
+                  )}
                   {onRemoveQuickIndicator && (
                     <button
                       type="button"
@@ -2391,6 +2849,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
+        {onOpenChartSettings && (
+          <>
+            <div className="w-px h-3.5 bg-[#e0e3eb] dark:bg-[#2a2e39] mx-0.5" />
+            <button
+              type="button"
+              onClick={onOpenChartSettings}
+              title="Chart settings"
+              aria-label="Chart settings"
+              className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] cursor-pointer"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </>
+        )}
       </div>
 
       {/* Bottom-Right Price Scale Auto Toggle */}

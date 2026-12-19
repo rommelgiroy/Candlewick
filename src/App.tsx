@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Play,
   Pause,
-  Upload,
   Sun,
   Moon,
   Columns2,
@@ -23,6 +22,13 @@ import {
   RotateCcw,
   Calendar,
   BarChart2,
+  Wallet,
+  Trash2,
+  Eye,
+  EyeOff,
+  Plus,
+  Search,
+  Settings,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -33,25 +39,34 @@ import {
   formatBarDate,
   generateReferenceDataset,
   isCryptoPair,
-  parseCsvToDataset,
   TICKER_PRESETS,
   TIMEFRAME_OPTIONS,
   timeframeToSeconds,
 } from './data/marketData';
-import { NEW_STRATEGY_TEMPLATE } from './data/strategies';
+import {
+  NEW_INDICATOR_OSCILLATOR_TEMPLATE,
+  NEW_INDICATOR_OVERLAY_TEMPLATE,
+  NEW_STRATEGY_TEMPLATE,
+} from './data/strategies';
 import { runPineBacktest } from './engine/pineEngine';
 import type {
   BacktestResult,
   CcxtExchangeId,
   ChartDrawing,
+  ChartSettings,
   DateRange,
   DrawingTool,
   LiveTickerSnapshot,
   MarketDataset,
   PineInputOverrides,
-  QuickIndicatorId,
+  QuickIndicatorInstance,
+  QuickIndicatorParamValue,
+  QuickIndicatorType,
   SavedStrategy,
   Timeframe,
+  LivePaperAccount,
+  LivePaperOrderType,
+  LivePaperSide,
 } from './types/trading';
 import {
   downloadTextFile,
@@ -62,16 +77,45 @@ import {
   saveStrategies,
   saveTheme,
 } from './utils/storage';
-import { computeQuickIndicators, QUICK_INDICATORS } from './utils/quickIndicators';
+import {
+  computeQuickIndicators,
+  createIndicatorInstance,
+  formatIndicatorLabel,
+  getIndicatorColor,
+  getIndicatorMeta,
+  INDICATOR_CATALOG,
+  loadQuickIndicators,
+  saveQuickIndicators,
+} from './utils/quickIndicators';
 import { PriceChart, type QuickIndicatorChip } from './components/PriceChart';
+import { IndicatorSettingsModal } from './components/IndicatorSettingsModal';
+import {
+  ChartSettingsModal,
+  DEFAULT_CHART_SETTINGS,
+  loadChartSettings,
+  saveChartSettings,
+} from './components/ChartSettingsModal';
 import { PineEditor } from './components/PineEditor';
 import { StrategyTester } from './components/StrategyTester';
 import { WatchlistRail } from './components/WatchlistRail';
 import { DrawingRail } from './components/DrawingRail';
 import { PairWorkspace } from './components/PairWorkspace';
+import { LivePaperTicket } from './components/LivePaperTicket';
+import { LivePaperDock } from './components/LivePaperDock';
+import {
+  closePaperPosition,
+  createDefaultPaperAccount,
+  evaluatePaperTriggers,
+  getExitPrice,
+  getFillPrice,
+  loadLivePaperAccount,
+  openPaperMarketOrder,
+  placePaperLimitOrder,
+  saveLivePaperAccount,
+} from './utils/paperTrading';
 
 type StudioLayout = 'dock' | 'split' | 'chart' | 'editor';
-type DockTab = 'tester' | 'editor';
+type DockTab = 'tester' | 'editor' | 'paper';
 
 interface ToastMessage {
   kind: 'success' | 'error' | 'info';
@@ -79,16 +123,6 @@ interface ToastMessage {
 }
 
 const DRAWINGS_STORAGE_KEY = 'pinebench.drawings.v1';
-
-const QUICK_INDICATOR_COLORS: Record<QuickIndicatorId, string> = {
-  ema20: '#2962ff',
-  ema50: '#ff9800',
-  sma200: '#ab47bc',
-  bb: '#00bcd4',
-  vwap: '#f5c451',
-  rsi: '#ab47bc',
-  macd: '#2962ff',
-};
 
 function loadDrawingsMap(): Record<string, ChartDrawing[]> {
   try {
@@ -149,8 +183,16 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [liveTickers, setLiveTickers] = useState<Record<string, LiveTickerSnapshot>>({});
+  const [activeTicker, setActiveTicker] = useState<LiveTickerSnapshot | null>(null);
+  const [extraPaperPrices, setExtraPaperPrices] = useState<Record<string, number>>({});
   const lastPriceRef = useRef<number | null>(null);
   const tickSeqRef = useRef(0);
+
+  // Live Paper Trading state (persisted in localStorage)
+  const [showPaperTicket, setShowPaperTicket] = useState<boolean>(false);
+  const [paperAccount, setPaperAccount] = useState<LivePaperAccount>(() => loadLivePaperAccount());
+  const paperAccountRef = useRef(paperAccount);
+  paperAccountRef.current = paperAccount;
 
   // Timeframe dropdown state
   const [showTimeframeMenu, setShowTimeframeMenu] = useState(false);
@@ -168,10 +210,27 @@ export default function App() {
   const redoStackRef = useRef<Record<string, ChartDrawing[][]>>({});
   const [historyTick, setHistoryTick] = useState(0);
 
-  // Quick-add indicator overlays (never mutates user Pine script)
-  const [quickIndicators, setQuickIndicators] = useState<QuickIndicatorId[]>([]);
+  // Configurable indicator instances (never mutates user Pine script)
+  const [quickIndicators, setQuickIndicators] = useState<QuickIndicatorInstance[]>(() =>
+    loadQuickIndicators()
+  );
+  const [editingIndicatorId, setEditingIndicatorId] = useState<string | null>(null);
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
+  const [indicatorSearch, setIndicatorSearch] = useState('');
+  const [confirmDeleteScriptId, setConfirmDeleteScriptId] = useState<string | null>(null);
   const indicatorsMenuRef = useRef<HTMLDivElement>(null);
+
+  // Studio & chart appearance settings
+  const [chartSettings, setChartSettings] = useState<ChartSettings>(() => loadChartSettings());
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+
+  useEffect(() => {
+    saveChartSettings(chartSettings);
+  }, [chartSettings]);
+
+  useEffect(() => {
+    saveQuickIndicators(quickIndicators);
+  }, [quickIndicators]);
 
   // Strategy visibility / removal state on chart
   const [strategyOnChart, setStrategyOnChart] = useState(true);
@@ -197,7 +256,6 @@ export default function App() {
   const [saveNameDraft, setSaveNameDraft] = useState('');
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const csvInputRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const dockResizeRef = useRef<{ active: boolean; startY: number; startHeight: number }>({
     active: false,
@@ -229,6 +287,10 @@ export default function App() {
       // ignore storage quota errors
     }
   }, [drawingsMap]);
+
+  useEffect(() => {
+    saveLivePaperAccount(paperAccount);
+  }, [paperAccount]);
 
   // Close Indicators & Timeframe dropdowns on outside click
   useEffect(() => {
@@ -338,6 +400,7 @@ export default function App() {
       setUsingCustomSince(false);
       lastPriceRef.current = null;
       setLiveTick(null);
+      setActiveTicker(null);
       try {
         const next = await fetchMarketDataset(clean, tf, rng, exId);
         setDataset(next);
@@ -402,7 +465,19 @@ export default function App() {
             : 'down';
       lastPriceRef.current = snap.last;
       tickSeqRef.current += 1;
+      setActiveTicker(snap);
       setLiveTick({ price: snap.last, direction, seq: tickSeqRef.current });
+
+      // Check resting limit orders & SL/TP triggers against live price tick
+      const liveMap: Record<string, number> = { [`${exchange}:${snap.symbol}`]: snap.last };
+      const triggerCheck = evaluatePaperTriggers(paperAccountRef.current, liveMap);
+      if (triggerCheck.changed) {
+        paperAccountRef.current = triggerCheck.account;
+        setPaperAccount(triggerCheck.account);
+        if (triggerCheck.events.length > 0) {
+          showToast('success', triggerCheck.events[0]);
+        }
+      }
 
       const tickSec = Math.floor(snap.timestamp / 1000);
       const bucketSec = Math.floor(tickSec / tfSec) * tfSec;
@@ -489,6 +564,54 @@ export default function App() {
     };
   }, [exchange, showWatchlist, liveTickEnabled]);
 
+  // Background ticker poller for open live paper positions / pending orders on non-active symbols
+  useEffect(() => {
+    const tracked = new Map<CcxtExchangeId, Set<string>>();
+    for (const p of paperAccount.positions) {
+      if (p.symbol === dataset.symbol && p.exchange === exchange) continue;
+      if (!isCryptoPair(p.symbol)) continue;
+      if (!tracked.has(p.exchange)) tracked.set(p.exchange, new Set());
+      tracked.get(p.exchange)!.add(p.symbol);
+    }
+    for (const o of paperAccount.pendingOrders) {
+      if (o.symbol === dataset.symbol && o.exchange === exchange) continue;
+      if (!isCryptoPair(o.symbol)) continue;
+      if (!tracked.has(o.exchange)) tracked.set(o.exchange, new Set());
+      tracked.get(o.exchange)!.add(o.symbol);
+    }
+    if (tracked.size === 0) return;
+
+    let cancelled = false;
+    const pollExtra = async () => {
+      const updates: Record<string, number> = {};
+      for (const [exId, symSet] of tracked.entries()) {
+        const batch = await fetchCcxtWatchlistTickers(exId, Array.from(symSet));
+        for (const [sym, snap] of Object.entries(batch)) {
+          if (snap && Number.isFinite(snap.last) && snap.last > 0) {
+            updates[`${exId}:${sym}`] = snap.last;
+          }
+        }
+      }
+      if (cancelled || Object.keys(updates).length === 0) return;
+      setExtraPaperPrices((prev) => ({ ...prev, ...updates }));
+      const check = evaluatePaperTriggers(paperAccountRef.current, updates);
+      if (check.changed) {
+        paperAccountRef.current = check.account;
+        setPaperAccount(check.account);
+        if (check.events.length > 0) {
+          showToast('success', check.events[0]);
+        }
+      }
+    };
+
+    void pollExtra();
+    const timer = window.setInterval(() => void pollExtra(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [paperAccount.positions, paperAccount.pendingOrders, dataset.symbol, exchange, showToast]);
+
   const availableStartDate = dataset.bars.length > 0 ? dataset.bars[0].date.slice(0, 10) : '';
   const availableEndDate =
     dataset.bars.length > 0 ? dataset.bars[dataset.bars.length - 1].date.slice(0, 10) : '';
@@ -533,22 +656,186 @@ export default function App() {
     [showStrategyOverlays, backtestResult.plots, quickData.plots]
   );
 
+  const activePaperPosition = useMemo(
+    () =>
+      paperAccount.positions.find(
+        (p) => p.symbol === dataset.symbol && p.exchange === exchange
+      ) ?? null,
+    [paperAccount.positions, dataset.symbol, exchange]
+  );
+
+  const handleUpdatePaperPositionSlTp = useCallback(
+    (positionId: number, stopLoss?: number, takeProfit?: number) => {
+      setPaperAccount((prev) => ({
+        ...prev,
+        positions: prev.positions.map((p) =>
+          p.id === positionId ? { ...p, stopLoss, takeProfit } : p
+        ),
+      }));
+    },
+    []
+  );
+
   const mergedHlines = useMemo(
     () => (showStrategyOverlays ? [...backtestResult.hlines, ...quickData.hlines] : quickData.hlines),
     [showStrategyOverlays, backtestResult.hlines, quickData.hlines]
   );
 
+  const mergedPlotShapes = useMemo(
+    () =>
+      showStrategyOverlays
+        ? [...backtestResult.plotShapes, ...quickData.plotShapes]
+        : quickData.plotShapes,
+    [showStrategyOverlays, backtestResult.plotShapes, quickData.plotShapes]
+  );
+
+  const mergedBgColors = useMemo(
+    () =>
+      showStrategyOverlays
+        ? [...backtestResult.bgColors, ...quickData.bgColors]
+        : quickData.bgColors,
+    [showStrategyOverlays, backtestResult.bgColors, quickData.bgColors]
+  );
+
+  const lastBarPrice =
+    dataset.bars.length > 0 ? dataset.bars[dataset.bars.length - 1].close : 0;
+
+  const getPaperPrice = useCallback(
+    (sym: string, exId: CcxtExchangeId): number => {
+      if (sym === dataset.symbol && exId === exchange) {
+        if (activeTicker && activeTicker.last > 0) return activeTicker.last;
+        if (lastBarPrice > 0) return lastBarPrice;
+      }
+      const key = `${exId}:${sym}`;
+      if (extraPaperPrices[key] && extraPaperPrices[key] > 0) return extraPaperPrices[key];
+      if (exId === exchange && liveTickers[sym]?.last) return liveTickers[sym].last;
+      return 0;
+    },
+    [dataset.symbol, exchange, activeTicker, lastBarPrice, extraPaperPrices, liveTickers]
+  );
+
+  const handlePlaceLivePaperOrder = useCallback(
+    (opts: {
+      side: LivePaperSide;
+      orderType: LivePaperOrderType;
+      sizeUsd: number;
+      limitPrice?: number;
+      stopLoss?: number;
+      takeProfit?: number;
+    }) => {
+      if (opts.orderType === 'limit') {
+        const res = placePaperLimitOrder(paperAccountRef.current, {
+          symbol: dataset.symbol,
+          exchange,
+          side: opts.side,
+          limitPrice: opts.limitPrice ?? 0,
+          sizeUsd: opts.sizeUsd,
+          stopLoss: opts.stopLoss,
+          takeProfit: opts.takeProfit,
+        });
+        if (res.error) {
+          showToast('error', res.error);
+          return;
+        }
+        paperAccountRef.current = res.account;
+        setPaperAccount(res.account);
+        if (layout === 'dock') {
+          setDockCollapsed(false);
+          setDockTab('paper');
+        }
+        showToast(
+          'success',
+          `Limit ${opts.side.toUpperCase()} placed on ${dataset.symbol} @ ${opts.limitPrice}`
+        );
+        return;
+      }
+
+      const fillPrice = getFillPrice(opts.side, activeTicker, lastBarPrice);
+      const res = openPaperMarketOrder(paperAccountRef.current, {
+        symbol: dataset.symbol,
+        exchange,
+        side: opts.side,
+        fillPrice,
+        sizeUsd: opts.sizeUsd,
+        stopLoss: opts.stopLoss,
+        takeProfit: opts.takeProfit,
+      });
+      if (res.error) {
+        showToast('error', res.error);
+        return;
+      }
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      if (layout === 'dock') {
+        setDockCollapsed(false);
+        setDockTab('paper');
+      }
+      showToast(
+        'success',
+        `${res.closed ? 'Reversed' : 'Opened'} ${opts.side.toUpperCase()} ${dataset.symbol} @ ${fillPrice}`
+      );
+    },
+    [dataset.symbol, exchange, activeTicker, lastBarPrice, showToast, layout]
+  );
+
+  const handleCloseLivePaperPosition = useCallback(
+    (positionId: number) => {
+      const target = paperAccountRef.current.positions.find((p) => p.id === positionId);
+      if (!target) return;
+      const isCurrent = target.symbol === dataset.symbol && target.exchange === exchange;
+      const fallback = getPaperPrice(target.symbol, target.exchange) || target.entryPrice;
+      const exitPx = isCurrent
+        ? getExitPrice(target.side, activeTicker, fallback)
+        : fallback;
+      const res = closePaperPosition(paperAccountRef.current, positionId, exitPx, 'Manual');
+      if (!res.closed) return;
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      const sign = res.closed.netPnl >= 0 ? '+' : '';
+      showToast(
+        res.closed.netPnl >= 0 ? 'success' : 'info',
+        `Closed ${res.closed.symbol} @ ${exitPx} · ${sign}$${res.closed.netPnl.toFixed(2)}`
+      );
+    },
+    [dataset.symbol, exchange, activeTicker, getPaperPrice, showToast]
+  );
+
+  const handleCloseAllLivePaperPositions = useCallback(() => {
+    let working = paperAccountRef.current;
+    let totalPnl = 0;
+    let count = 0;
+    for (const pos of [...working.positions]) {
+      const isCurrent = pos.symbol === dataset.symbol && pos.exchange === exchange;
+      const fallback = getPaperPrice(pos.symbol, pos.exchange) || pos.entryPrice;
+      const exitPx = isCurrent ? getExitPrice(pos.side, activeTicker, fallback) : fallback;
+      const res = closePaperPosition(working, pos.id, exitPx, 'Manual');
+      if (res.closed) {
+        working = res.account;
+        totalPnl += res.closed.netPnl;
+        count += 1;
+      }
+    }
+    if (count === 0) return;
+    paperAccountRef.current = working;
+    setPaperAccount(working);
+    const sign = totalPnl >= 0 ? '+' : '';
+    showToast('info', `Closed ${count} position${count === 1 ? '' : 's'} · ${sign}$${totalPnl.toFixed(2)}`);
+  }, [dataset.symbol, exchange, activeTicker, getPaperPrice, showToast]);
+
   const quickIndicatorChips: QuickIndicatorChip[] = useMemo(
     () =>
-      quickIndicators.map((id) => {
-        const meta = QUICK_INDICATORS.find((q) => q.id === id);
-        return {
-          id,
-          label: meta?.shortLabel ?? id.toUpperCase(),
-          color: QUICK_INDICATOR_COLORS[id] ?? '#2962ff',
-        };
-      }),
+      quickIndicators.map((inst) => ({
+        id: inst.id,
+        label: formatIndicatorLabel(inst),
+        color: getIndicatorColor(inst),
+        visible: inst.visible,
+      })),
     [quickIndicators]
+  );
+
+  const editingIndicator = useMemo(
+    () => quickIndicators.find((inst) => inst.id === editingIndicatorId) ?? null,
+    [quickIndicators, editingIndicatorId]
   );
 
   const symbolDrawings = drawingsMap[dataset.symbol] ?? [];
@@ -593,13 +880,20 @@ export default function App() {
     setFocusedTradeId(null);
     const res = runPineBacktest(code, visibleBars, dataset.interval, inputOverrides);
     if (res.ok) {
-      showToast(
-        'success',
-        `Applied Pine v${res.config.pineVersion} · ${res.metrics.all.totalTrades} trades · ${res.executionMs}ms`
-      );
-      if (layout === 'dock') {
-        setDockCollapsed(false);
-        setDockTab('tester');
+      if (res.config.isIndicator) {
+        showToast(
+          'success',
+          `Added indicator "${res.config.title}" · ${res.plots.length} plot${res.plots.length === 1 ? '' : 's'} · ${res.executionMs}ms`
+        );
+      } else {
+        showToast(
+          'success',
+          `Applied Pine v${res.config.pineVersion} · ${res.metrics.all.totalTrades} trades · ${res.executionMs}ms`
+        );
+        if (layout === 'dock') {
+          setDockCollapsed(false);
+          setDockTab('tester');
+        }
       }
     } else {
       const err = res.diagnostics.find((d) => d.severity === 'error');
@@ -685,8 +979,49 @@ export default function App() {
       setDockCollapsed(false);
       setDockTab('editor');
     }
-    showToast('info', 'Created new Pine Script v6 template');
+    showToast('info', 'Created new Pine Script v6 strategy template');
   }, [strategies, dataset.symbol, showToast, layout]);
+
+  const handleNewIndicator = useCallback(
+    (overlay: boolean) => {
+      const newId = `ind-${Date.now()}`;
+      const count =
+        strategies.filter((s) => !s.builtIn && s.category === 'Indicator').length + 1;
+      const template = overlay
+        ? NEW_INDICATOR_OVERLAY_TEMPLATE
+        : NEW_INDICATOR_OSCILLATOR_TEMPLATE;
+      const label = overlay ? `Untitled Indicator ${count}` : `Untitled Oscillator ${count}`;
+      const created: SavedStrategy = {
+        id: newId,
+        name: label,
+        description: overlay
+          ? 'Custom Pine Script v6 overlay indicator.'
+          : 'Custom Pine Script v6 oscillator indicator.',
+        category: 'Indicator',
+        code: template,
+        builtIn: false,
+        updatedAt: Date.now(),
+        defaultSymbol: dataset.symbol,
+      };
+      setStrategies((prev) => [created, ...prev]);
+      setActiveId(newId);
+      setCode(created.code);
+      setAppliedCode(created.code);
+      setInputOverrides({});
+      setStrategyOnChart(true);
+      setStrategyVisible(true);
+      setShowWorkspace(false);
+      if (layout === 'dock') {
+        setDockCollapsed(false);
+        setDockTab('editor');
+      }
+      showToast(
+        'info',
+        `Created new Pine v6 ${overlay ? 'overlay' : 'oscillator'} indicator`
+      );
+    },
+    [strategies, dataset.symbol, showToast, layout]
+  );
 
   const handleImportPine = useCallback(
     (importedCode: string, name: string) => {
@@ -712,27 +1047,26 @@ export default function App() {
     [showToast]
   );
 
-  const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        if (typeof reader.result !== 'string') return;
-        const parsed = parseCsvToDataset(reader.result, file.name);
-        setDataset(parsed);
-        setSymbolInput(parsed.symbol);
+  const handleDeleteStrategy = useCallback(
+    (id: string) => {
+      const target = strategies.find((s) => s.id === id);
+      if (!target || target.builtIn) return;
+      const remaining = strategies.filter((s) => s.id !== id);
+      if (remaining.length === 0) return;
+      setStrategies(remaining);
+      setConfirmDeleteScriptId(null);
+      if (activeId === id) {
+        const next = remaining[0];
+        setActiveId(next.id);
+        setCode(next.code);
+        setAppliedCode(next.code);
+        setInputOverrides({});
         setFocusedTradeId(null);
-        setReplayActive(false);
-        setReplayPlaying(false);
-        showToast('success', `Loaded ${parsed.bars.length} bars from ${file.name}`);
-      } catch (err) {
-        showToast('error', err instanceof Error ? err.message : 'Failed to parse CSV file.');
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
+      showToast('info', `Deleted "${target.name}"`);
+    },
+    [strategies, activeId, showToast]
+  );
 
   const pushUndo = useCallback((sym: string, current: ChartDrawing[]) => {
     const stack = undoStackRef.current[sym] ?? [];
@@ -843,10 +1177,45 @@ export default function App() {
     showToast('info', `Cleared drawings on ${dataset.symbol}`);
   }, [dataset.symbol, pushUndo, showToast]);
 
-  const toggleQuickIndicator = useCallback((id: QuickIndicatorId) => {
+  const handleAddQuickIndicator = useCallback(
+    (type: QuickIndicatorType) => {
+      const inst = createIndicatorInstance(type, quickIndicators);
+      setQuickIndicators((prev) => [...prev, inst]);
+      showToast('info', `Added ${formatIndicatorLabel(inst)}`);
+    },
+    [quickIndicators, showToast]
+  );
+
+  const handleUpdateQuickIndicator = useCallback(
+    (id: string, patch: Record<string, QuickIndicatorParamValue>) => {
+      setQuickIndicators((prev) =>
+        prev.map((inst) =>
+          inst.id === id ? { ...inst, params: { ...inst.params, ...patch } } : inst
+        )
+      );
+    },
+    []
+  );
+
+  const handleToggleQuickIndicatorVisible = useCallback((id: string) => {
     setQuickIndicators((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.map((inst) => (inst.id === id ? { ...inst, visible: !inst.visible } : inst))
     );
+  }, []);
+
+  const handleResetQuickIndicator = useCallback((id: string) => {
+    setQuickIndicators((prev) =>
+      prev.map((inst) => {
+        if (inst.id !== id) return inst;
+        const meta = getIndicatorMeta(inst.type);
+        return { ...inst, params: { ...meta.defaultParams } };
+      })
+    );
+  }, []);
+
+  const handleRemoveQuickIndicator = useCallback((id: string) => {
+    setQuickIndicators((prev) => prev.filter((item) => item.id !== id));
+    setEditingIndicatorId((cur) => (cur === id ? null : cur));
   }, []);
 
   const handleFetchHistoricalFromDate = useCallback(
@@ -994,9 +1363,7 @@ export default function App() {
       ? `${exchangeDisplay} (CCXT)`
       : dataset.source === 'yahoo'
         ? 'Yahoo Finance'
-        : dataset.source === 'csv'
-          ? 'Uploaded CSV'
-          : 'Reference Dataset';
+        : 'Reference Dataset';
 
   const isLiveActive =
     liveTickEnabled &&
@@ -1046,8 +1413,8 @@ export default function App() {
           bars={visibleBars}
           plots={mergedPlots}
           hlines={mergedHlines}
-          plotShapes={showStrategyOverlays ? backtestResult.plotShapes : []}
-          bgColors={showStrategyOverlays ? backtestResult.bgColors : []}
+          plotShapes={mergedPlotShapes}
+          bgColors={mergedBgColors}
           trades={showStrategyOverlays ? backtestResult.trades : []}
           isDark={theme === 'dark'}
           focusedTradeId={focusedTradeId}
@@ -1076,9 +1443,26 @@ export default function App() {
             showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
           }}
           quickIndicatorChips={quickIndicatorChips}
-          onRemoveQuickIndicator={(id) =>
-            setQuickIndicators((prev) => prev.filter((item) => item !== id))
+          onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
+          onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
+          onRemoveQuickIndicator={handleRemoveQuickIndicator}
+          positionOverlay={
+            activePaperPosition
+              ? {
+                  id: activePaperPosition.id,
+                  side: activePaperPosition.side,
+                  entryPrice: activePaperPosition.entryPrice,
+                  qty: activePaperPosition.qty,
+                  sizeUsd: activePaperPosition.sizeUsd,
+                  stopLoss: activePaperPosition.stopLoss,
+                  takeProfit: activePaperPosition.takeProfit,
+                }
+              : null
           }
+          onUpdatePositionSlTp={handleUpdatePaperPositionSlTp}
+          onClosePosition={handleCloseLivePaperPosition}
+          chartSettings={chartSettings}
+          onOpenChartSettings={() => setShowSettingsModal(true)}
         />
 
         {/* Inline Bar Replay Control Bar with Date Picker & Scrubber */}
@@ -1219,6 +1603,7 @@ export default function App() {
       onRun={handleRunBacktest}
       onSave={handleSaveCurrent}
       onNew={handleNewStrategy}
+      onNewIndicator={handleNewIndicator}
       onExport={() =>
         downloadTextFile(
           `${activeStrategy.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pine`,
@@ -1228,6 +1613,9 @@ export default function App() {
       onImport={handleImportPine}
       strategyName={activeStrategy.name}
       isDirty={isDirty}
+      isIndicator={backtestResult.config.isIndicator}
+      isBuiltIn={activeStrategy.builtIn}
+      onDelete={() => handleDeleteStrategy(activeStrategy.id)}
       inputs={backtestResult.inputs}
       inputOverrides={inputOverrides}
       onChangeInputOverride={(name, val) =>
@@ -1474,19 +1862,54 @@ export default function App() {
             </div>
           )}
 
-          {/* Strategy Preset Switcher */}
-          <select
-            value={activeStrategy.id}
-            onChange={(e) => handleSelectStrategy(e.target.value)}
-            aria-label="Select Pine Script strategy"
-            className="max-w-[205px] px-2.5 py-1 text-xs font-medium bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
-          >
-            {strategies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          {/* Strategy Preset Switcher + Quick Delete for custom scripts */}
+          <div className="flex items-center gap-1">
+            <select
+              value={activeStrategy.id}
+              onChange={(e) => {
+                setConfirmDeleteScriptId(null);
+                handleSelectStrategy(e.target.value);
+              }}
+              aria-label="Select Pine Script strategy"
+              className="max-w-[205px] px-2.5 py-1 text-xs font-medium bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+            >
+              {strategies.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            {!activeStrategy.builtIn && (
+              confirmDeleteScriptId === `top:${activeStrategy.id}` ? (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteStrategy(activeStrategy.id)}
+                    className="px-2 py-1 text-[10px] font-semibold text-white bg-[#f23645] hover:bg-[#d32f3f] rounded cursor-pointer whitespace-nowrap"
+                  >
+                    Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteScriptId(null)}
+                    className="px-1 py-1 text-[10px] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteScriptId(`top:${activeStrategy.id}`)}
+                  title={`Delete "${activeStrategy.name}"`}
+                  aria-label={`Delete ${activeStrategy.name}`}
+                  className="p-1.5 text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 rounded transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )
+            )}
+          </div>
 
           {/* Quick-Add Indicators Dropdown */}
           <div ref={indicatorsMenuRef} className="relative">
@@ -1506,44 +1929,264 @@ export default function App() {
             </button>
 
             {showIndicatorsMenu && (
-              <div className="absolute left-0 top-full mt-1 z-40 w-56 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1.5">
-                <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#787b86]">
-                  <span>Quick Indicators</span>
-                  {quickIndicators.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setQuickIndicators([])}
-                      className="text-[#2962ff] hover:underline cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
+              <div className="absolute left-0 top-full mt-1 z-40 w-80 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1.5">
+                {/* Search bar */}
+                <div className="px-2.5 pb-1.5 pt-0.5 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#787b86] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={indicatorSearch}
+                      onChange={(e) => setIndicatorSearch(e.target.value)}
+                      placeholder="Search indicators (SMC, FVG, EMA...)"
+                      className="w-full pl-7 pr-6 py-1 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] placeholder:text-[#787b86] focus:outline-none focus:border-[#2962ff]"
+                    />
+                    {indicatorSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setIndicatorSearch('')}
+                        aria-label="Clear indicator search"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {QUICK_INDICATORS.map((ind) => {
-                  const enabled = quickIndicators.includes(ind.id);
-                  return (
-                    <button
-                      key={ind.id}
-                      type="button"
-                      onClick={() => toggleQuickIndicator(ind.id)}
-                      className="w-full px-3 py-1.5 flex items-center justify-between text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#d1d4dc] cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2">
-                        <span
-                          className={`w-3.5 h-3.5 rounded-sm border flex items-center justify-center ${
-                            enabled
-                              ? 'bg-[#2962ff] border-[#2962ff] text-white'
-                              : 'border-[#9598a1] dark:border-[#4c525e]'
-                          }`}
-                        >
-                          {enabled && <Check className="w-2.5 h-2.5" />}
-                        </span>
-                        <span>{ind.label}</span>
-                      </span>
-                      <span className="text-[10px] text-[#787b86]">{ind.category}</span>
-                    </button>
-                  );
-                })}
+
+                {/* Grouped Catalog List */}
+                <div className="max-h-72 overflow-y-auto py-1">
+                  {(['LuxAlgo', 'Classic'] as const).map((group) => {
+                    const q = indicatorSearch.trim().toLowerCase();
+                    const items = INDICATOR_CATALOG.filter(
+                      (m) =>
+                        m.group === group &&
+                        (!q ||
+                          m.name.toLowerCase().includes(q) ||
+                          m.shortName.toLowerCase().includes(q) ||
+                          m.description.toLowerCase().includes(q) ||
+                          m.group.toLowerCase().includes(q))
+                    );
+                    if (items.length === 0) return null;
+                    return (
+                      <div key={group} className="mb-1 last:mb-0">
+                        <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                          <span>{group === 'LuxAlgo' ? 'LuxAlgo Top 10' : 'Classic Indicators'}</span>
+                          <span className="font-mono font-normal">{items.length}</span>
+                        </div>
+                        {items.map((meta) => {
+                          const activeCount = quickIndicators.filter((i) => i.type === meta.type).length;
+                          const dotColor = String(meta.defaultParams.color ?? '#2962ff');
+                          return (
+                            <button
+                              key={meta.type}
+                              type="button"
+                              onClick={() => handleAddQuickIndicator(meta.type)}
+                              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#d1d4dc] cursor-pointer group text-left"
+                            >
+                              <span className="flex items-start gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-full shrink-0 mt-1"
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                                <span className="min-w-0">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="truncate font-medium">{meta.name}</span>
+                                    {activeCount > 0 && (
+                                      <span className="text-[10px] font-mono text-[#2962ff] dark:text-[#5b8cff]">
+                                        ×{activeCount}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="block text-[10px] text-[#787b86] truncate">
+                                    {meta.description}
+                                  </span>
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1 shrink-0">
+                                <span className="text-[10px] text-[#787b86]">{meta.category}</span>
+                                <Plus className="w-3.5 h-3.5 text-[#787b86] group-hover:text-[#2962ff] dark:group-hover:text-[#5b8cff]" />
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {quickIndicators.length > 0 && (
+                  <>
+                    <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+                    <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#787b86]">
+                      <span>Active on Chart ({quickIndicators.length})</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickIndicators([]);
+                          setEditingIndicatorId(null);
+                        }}
+                        className="text-[#2962ff] hover:underline cursor-pointer font-normal"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                    <div className="max-h-44 overflow-y-auto">
+                      {quickIndicators.map((inst) => {
+                        const label = formatIndicatorLabel(inst);
+                        const color = getIndicatorColor(inst);
+                        return (
+                          <div
+                            key={inst.id}
+                            className="px-3 py-1 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]"
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{
+                                  backgroundColor: color,
+                                  opacity: inst.visible ? 1 : 0.35,
+                                }}
+                              />
+                              <span
+                                className={`truncate font-mono text-[11px] ${
+                                  inst.visible
+                                    ? 'text-[#131722] dark:text-[#d1d4dc]'
+                                    : 'text-[#787b86] line-through'
+                                }`}
+                              >
+                                {label}
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleQuickIndicatorVisible(inst.id)}
+                                title={inst.visible ? `Hide ${label}` : `Show ${label}`}
+                                aria-label={inst.visible ? `Hide ${label}` : `Show ${label}`}
+                                className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#363a45] cursor-pointer"
+                              >
+                                {inst.visible ? (
+                                  <Eye className="w-3 h-3" />
+                                ) : (
+                                  <EyeOff className="w-3 h-3" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowIndicatorsMenu(false);
+                                  setEditingIndicatorId(inst.id);
+                                }}
+                                title={`${label} settings`}
+                                aria-label={`${label} settings`}
+                                className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#e0e3eb]/60 dark:hover:bg-[#363a45] cursor-pointer"
+                              >
+                                <Settings className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveQuickIndicator(inst.id)}
+                                title={`Remove ${label}`}
+                                aria-label={`Remove ${label}`}
+                                className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+                <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIndicatorsMenu(false);
+                    handleNewIndicator(true);
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                >
+                  <span>+ New Pine Indicator</span>
+                  <span className="text-[10px] text-[#787b86]">Overlay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowIndicatorsMenu(false);
+                    handleNewIndicator(false);
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#a855f7] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                >
+                  <span>+ New Pine Oscillator</span>
+                  <span className="text-[10px] text-[#787b86]">Sub-pane</span>
+                </button>
+
+                {strategies.some((s) => !s.builtIn) && (
+                  <>
+                    <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+                    <div className="px-3 py-1 text-[11px] font-semibold text-[#787b86]">
+                      My Custom Scripts
+                    </div>
+                    <div className="max-h-44 overflow-y-auto">
+                      {strategies
+                        .filter((s) => !s.builtIn)
+                        .map((s) => (
+                          <div
+                            key={s.id}
+                            className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] ${
+                              s.id === activeStrategy.id ? 'bg-[#2962ff]/8' : ''
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleSelectStrategy(s.id);
+                                setShowIndicatorsMenu(false);
+                              }}
+                              className="min-w-0 flex-1 text-left truncate text-[#131722] dark:text-[#d1d4dc] cursor-pointer"
+                              title={s.name}
+                            >
+                              {s.name}
+                            </button>
+                            {confirmDeleteScriptId === `menu:${s.id}` ? (
+                              <div className="inline-flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStrategy(s.id)}
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#f23645] rounded cursor-pointer"
+                                >
+                                  Del
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteScriptId(null)}
+                                  className="text-[10px] text-[#787b86] cursor-pointer"
+                                >
+                                  No
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeleteScriptId(`menu:${s.id}`);
+                                }}
+                                title={`Delete ${s.name}`}
+                                aria-label={`Delete ${s.name}`}
+                                className="p-0.5 text-[#787b86] hover:text-[#f23645] shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1580,22 +2223,30 @@ export default function App() {
             <span>Workspace</span>
           </button>
 
-          {/* Upload CSV */}
+          {/* Live Data Paper Trading Toggle */}
           <button
             type="button"
-            onClick={() => csvInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39] whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowPaperTicket((prev) => {
+                const next = !prev;
+                if (next && layout === 'dock') {
+                  setDockCollapsed(false);
+                  setDockTab('paper');
+                }
+                return next;
+              });
+            }}
+            title="Paper trade using live market prices"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              showPaperTicket && !showWorkspace
+                ? 'border-[#089981] bg-[#089981]/15 text-[#089981]'
+                : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39]'
+            }`}
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>CSV</span>
+            <Wallet className="w-3.5 h-3.5" />
+            <span>Paper Trade</span>
           </button>
-          <input
-            ref={csvInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleCsvUpload}
-            className="hidden"
-          />
         </div>
 
         {/* Right Side: Metadata + Layout Mode + Watchlist Toggle + Theme */}
@@ -1676,6 +2327,20 @@ export default function App() {
             }`}
           >
             <List className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            aria-label="Chart and studio settings"
+            title="Settings"
+            className={`p-1.5 rounded transition-colors cursor-pointer ${
+              showSettingsModal
+                ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
+                : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
           </button>
 
           <button
@@ -1820,6 +2485,23 @@ export default function App() {
                   >
                     Pine Editor{errCount > 0 ? ` (${errCount})` : ''}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDockTab('paper');
+                      setDockCollapsed(false);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      dockTab === 'paper' && !dockCollapsed
+                        ? 'border-[#089981] text-[#089981]'
+                        : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+                    }`}
+                  >
+                    Paper Account
+                    {paperAccount.positions.length > 0
+                      ? ` (${paperAccount.positions.length})`
+                      : ''}
+                  </button>
                 </div>
 
                 <div className="flex items-center gap-2.5">
@@ -1857,7 +2539,53 @@ export default function App() {
                   className="shrink-0 min-h-0 flex flex-col overflow-hidden"
                   style={{ height: `${dockHeight}px` }}
                 >
-                  {dockTab === 'tester' ? renderStrategyTester() : renderPineEditor()}
+                  {dockTab === 'tester'
+                    ? renderStrategyTester()
+                    : dockTab === 'editor'
+                      ? renderPineEditor()
+                      : (
+                        <LivePaperDock
+                          account={paperAccount}
+                          activeSymbol={dataset.symbol}
+                          getPrice={getPaperPrice}
+                          onSelectPair={(sym, exId) => {
+                            setExchange(exId);
+                            setSymbolInput(sym);
+                            void loadSymbol(sym, interval, range, exId);
+                          }}
+                          onClosePosition={handleCloseLivePaperPosition}
+                          onCloseAllPositions={handleCloseAllLivePaperPositions}
+                          onCancelOrder={(orderId) => {
+                            setPaperAccount((prev) => ({
+                              ...prev,
+                              pendingOrders: prev.pendingOrders.filter((o) => o.id !== orderId),
+                            }));
+                            showToast('info', 'Canceled limit order');
+                          }}
+                          onUpdatePositionNote={(positionId, note) =>
+                            setPaperAccount((prev) => ({
+                              ...prev,
+                              positions: prev.positions.map((p) =>
+                                p.id === positionId ? { ...p, note } : p
+                              ),
+                            }))
+                          }
+                          onUpdateTradeNote={(tradeId, note) =>
+                            setPaperAccount((prev) => ({
+                              ...prev,
+                              closedTrades: prev.closedTrades.map((t) =>
+                                t.id === tradeId ? { ...t, note } : t
+                              ),
+                            }))
+                          }
+                          onDeleteTrade={(tradeId) =>
+                            setPaperAccount((prev) => ({
+                              ...prev,
+                              closedTrades: prev.closedTrades.filter((t) => t.id !== tradeId),
+                            }))
+                          }
+                        />
+                      )}
                 </div>
               )}
             </div>
@@ -1902,8 +2630,39 @@ export default function App() {
           )}
         </div>
 
+        {/* Right Rail: Live Paper Trading Order Ticket OR Watchlist */}
+        {showPaperTicket && !showWorkspace && (
+          <LivePaperTicket
+            symbol={dataset.symbol}
+            exchange={exchange}
+            ticker={activeTicker}
+            lastBarPrice={lastBarPrice}
+            isLiveFeed={isLiveActive}
+            account={paperAccount}
+            getPrice={getPaperPrice}
+            onPlaceOrder={handlePlaceLivePaperOrder}
+            onClosePosition={handleCloseLivePaperPosition}
+            onUpdatePositionSlTp={(positionId, stopLoss, takeProfit) => {
+              setPaperAccount((prev) => ({
+                ...prev,
+                positions: prev.positions.map((p) =>
+                  p.id === positionId ? { ...p, stopLoss, takeProfit } : p
+                ),
+              }));
+              showToast('info', 'Updated SL / TP levels');
+            }}
+            onResetAccount={(startingBalance, feePct) => {
+              const fresh = createDefaultPaperAccount(startingBalance, feePct);
+              paperAccountRef.current = fresh;
+              setPaperAccount(fresh);
+              showToast('info', `Paper account reset to $${fresh.startingBalance.toLocaleString()}`);
+            }}
+            onClosePanel={() => setShowPaperTicket(false)}
+          />
+        )}
+
         {/* Toggleable TradingView Watchlist Rail */}
-        {showWatchlist && !showWorkspace && (
+        {showWatchlist && !showPaperTicket && !showWorkspace && (
           <WatchlistRail
             activeSymbol={dataset.symbol}
             activeExchange={exchange}
@@ -1922,7 +2681,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-sm rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] p-5 shadow-xl">
             <h2 className="text-sm font-semibold text-[#131722] dark:text-white">
-              Save as New Strategy
+              {backtestResult.config.isIndicator ? 'Save as New Indicator' : 'Save as New Script'}
             </h2>
             <p className="text-xs text-[#787b86] mt-1">
               Built-in templates remain unchanged. Name your custom copy to save it to your library.
@@ -1936,7 +2695,7 @@ export default function App() {
                 if (e.key === 'Enter') handleConfirmSaveAs();
                 if (e.key === 'Escape') setShowSaveDialog(false);
               }}
-              placeholder="My Custom Strategy"
+              placeholder={backtestResult.config.isIndicator ? 'My Custom Indicator' : 'My Custom Strategy'}
               className="mt-3 w-full px-3 py-2 text-sm bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded-md text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
             />
             <div className="mt-4 flex items-center justify-end gap-2">
@@ -1957,6 +2716,33 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Indicator Settings Modal */}
+      {editingIndicator && (
+        <IndicatorSettingsModal
+          instance={editingIndicator}
+          onChange={handleUpdateQuickIndicator}
+          onReset={handleResetQuickIndicator}
+          onRemove={handleRemoveQuickIndicator}
+          onClose={() => setEditingIndicatorId(null)}
+        />
+      )}
+
+      {/* Chart & Studio Settings Modal */}
+      {showSettingsModal && (
+        <ChartSettingsModal
+          settings={chartSettings}
+          theme={theme}
+          paperFeePct={paperAccount.feePct}
+          onChange={(patch) => setChartSettings((prev) => ({ ...prev, ...patch }))}
+          onReset={() => setChartSettings(DEFAULT_CHART_SETTINGS)}
+          onChangeTheme={setTheme}
+          onChangePaperFeePct={(feePct) =>
+            setPaperAccount((prev) => ({ ...prev, feePct }))
+          }
+          onClose={() => setShowSettingsModal(false)}
+        />
       )}
 
       {/* Subtle Toast Notification */}

@@ -8,7 +8,7 @@ export interface OHLCVBar {
   volume: number;
 }
 
-export type MarketDataSource = 'ccxt' | 'yahoo' | 'reference' | 'csv';
+export type MarketDataSource = 'ccxt' | 'yahoo' | 'reference';
 export type CcxtExchangeId = 'binance' | 'okx' | 'kucoin' | 'bybit' | 'bitget' | 'coinbase' | 'kraken';
 export type Timeframe =
   | '1m'
@@ -147,7 +147,47 @@ export interface ChartDrawing {
   locked?: boolean;
 }
 
-export type QuickIndicatorId = 'ema20' | 'ema50' | 'sma200' | 'bb' | 'vwap' | 'rsi' | 'macd';
+export type QuickIndicatorType =
+  | 'ema'
+  | 'sma'
+  | 'bb'
+  | 'vwap'
+  | 'rsi'
+  | 'macd'
+  | 'smc'
+  | 'signals_overlays'
+  | 'hypertrend'
+  | 'supertrend_ai'
+  | 'trendlines_breaks'
+  | 'fvg'
+  | 'order_blocks'
+  | 'liquidity_sweeps'
+  | 'oscillator_matrix'
+  | 'predictive_ranges';
+
+export type IndicatorSource = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4';
+
+export type VwapAnchor = 'day' | 'week' | 'month';
+
+export type QuickIndicatorParamValue = number | string;
+
+export interface QuickIndicatorInstance {
+  id: string;
+  type: QuickIndicatorType;
+  visible: boolean;
+  params: Record<string, QuickIndicatorParamValue>;
+}
+
+export interface ChartSettings {
+  bullColor: string;
+  bearColor: string;
+  showVolume: boolean;
+  showGrid: boolean;
+  showCrosshair: boolean;
+  showTradeMarkers: boolean;
+  showCountdown: boolean;
+  showOhlcLegend: boolean;
+}
 
 export interface HLineDef {
   id: string;
@@ -304,7 +344,7 @@ export interface SavedStrategy {
   id: string;
   name: string;
   description: string;
-  category: 'Momentum' | 'Mean Reversion' | 'Volatility' | 'Trend' | 'Custom';
+  category: 'Momentum' | 'Mean Reversion' | 'Volatility' | 'Trend' | 'Indicator' | 'Custom';
   code: string;
   builtIn: boolean;
   updatedAt: number;
@@ -377,5 +417,64 @@ export interface SavedWorkspace {
   endDate: string;
   manual: ManualBacktestState;
   updatedAt: number;
+}
+
+export type LivePaperSide = 'long' | 'short';
+export type LivePaperOrderType = 'market' | 'limit';
+
+export interface LivePaperPosition {
+  id: number;
+  symbol: string;
+  exchange: CcxtExchangeId;
+  side: LivePaperSide;
+  qty: number;
+  entryPrice: number;
+  sizeUsd: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  entryFee: number;
+  openedAt: number;
+  note: string;
+}
+
+export interface LivePaperOrder {
+  id: number;
+  symbol: string;
+  exchange: CcxtExchangeId;
+  side: LivePaperSide;
+  limitPrice: number;
+  sizeUsd: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  createdAt: number;
+  note: string;
+}
+
+export interface LivePaperClosedTrade {
+  id: number;
+  symbol: string;
+  exchange: CcxtExchangeId;
+  side: LivePaperSide;
+  qty: number;
+  entryPrice: number;
+  exitPrice: number;
+  sizeUsd: number;
+  commission: number;
+  netPnl: number;
+  returnPct: number;
+  reason: 'Manual' | 'SL' | 'TP' | 'Reverse';
+  openedAt: number;
+  closedAt: number;
+  note: string;
+}
+
+export interface LivePaperAccount {
+  startingBalance: number;
+  cashBalance: number;
+  feePct: number;
+  nextId: number;
+  positions: LivePaperPosition[];
+  pendingOrders: LivePaperOrder[];
+  closedTrades: LivePaperClosedTrade[];
 }
 

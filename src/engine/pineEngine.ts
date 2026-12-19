@@ -380,6 +380,10 @@ const TYPE_QUALIFIERS = new Set([
   'simple',
   'const',
   'input',
+  'line',
+  'label',
+  'box',
+  'table',
 ]);
 
 class Parser {
@@ -504,9 +508,9 @@ class Parser {
       const params: string[] = [];
       if (this.peek().type !== 'RPAREN') {
         while (true) {
-          // Optional type qualifier before param name
+          // Optional type qualifier(s) before param name (e.g. `series float src`)
           let pTok = this.expect('IDENT');
-          if (TYPE_QUALIFIERS.has(pTok.value) && this.peek().type === 'IDENT') {
+          while (TYPE_QUALIFIERS.has(pTok.value) && this.peek().type === 'IDENT') {
             pTok = this.advance();
           }
           params.push(pTok.value);
@@ -749,8 +753,29 @@ class Parser {
     let cond = this.parseOr();
     if (this.peek().type === 'QUESTION') {
       const qTok = this.advance();
+      while (
+        this.peek().type === 'NEWLINE' ||
+        this.peek().type === 'INDENT' ||
+        this.peek().type === 'DEDENT'
+      ) {
+        this.advance();
+      }
       const thenExpr = this.parseTernary();
+      while (
+        this.peek().type === 'NEWLINE' ||
+        this.peek().type === 'INDENT' ||
+        this.peek().type === 'DEDENT'
+      ) {
+        this.advance();
+      }
       this.expect('COLON');
+      while (
+        this.peek().type === 'NEWLINE' ||
+        this.peek().type === 'INDENT' ||
+        this.peek().type === 'DEDENT'
+      ) {
+        this.advance();
+      }
       const elseExpr = this.parseTernary();
       cond = { kind: 'ternary', cond, thenExpr, elseExpr, line: qTok.line };
     }
@@ -1009,13 +1034,67 @@ const ENUM_CONSTANTS: Record<string, string> = {
   'plot.style_line': 'line',
   'plot.style_linebr': 'linebr',
   'plot.style_stepline': 'stepline',
+  'plot.style_stepline_diamond': 'stepline',
   'plot.style_histogram': 'histogram',
+  'plot.style_columns': 'histogram',
   'plot.style_circles': 'circles',
+  'plot.style_cross': 'circles',
   'plot.style_area': 'area',
+  'plot.style_areabr': 'area',
+  'size.auto': 'normal',
   'size.tiny': 'tiny',
   'size.small': 'small',
   'size.normal': 'normal',
   'size.large': 'large',
+  'size.huge': 'large',
+  'position.top_left': 'top_left',
+  'position.top_center': 'top_center',
+  'position.top_right': 'top_right',
+  'position.middle_left': 'middle_left',
+  'position.middle_center': 'middle_center',
+  'position.middle_right': 'middle_right',
+  'position.bottom_left': 'bottom_left',
+  'position.bottom_center': 'bottom_center',
+  'position.bottom_right': 'bottom_right',
+  'label.style_label_up': 'labelup',
+  'label.style_label_down': 'labeldown',
+  'label.style_none': 'none',
+  'line.style_solid': 'solid',
+  'line.style_dashed': 'dashed',
+  'line.style_dotted': 'dotted',
+  'line.style_arrow_right': 'arrow_right',
+  'line.style_arrow_left': 'arrow_left',
+  'line.style_arrow_both': 'arrow_both',
+  'extend.none': 'none',
+  'extend.left': 'left',
+  'extend.right': 'right',
+  'extend.both': 'both',
+  'xloc.bar_index': 'bar_index',
+  'xloc.bar_time': 'bar_time',
+  'yloc.price': 'price',
+  'yloc.abovebar': 'abovebar',
+  'yloc.belowbar': 'belowbar',
+  'text.align_left': 'left',
+  'text.align_center': 'center',
+  'text.align_right': 'right',
+  'display.all': 'all',
+  'display.none': 'none',
+  'display.pane': 'pane',
+  'display.data_window': 'data_window',
+  'display.status_line': 'status_line',
+  'display.price_scale': 'price_scale',
+  'format.inherit': 'inherit',
+  'format.price': 'price',
+  'format.volume': 'volume',
+  'format.percent': 'percent',
+  'format.mintick': 'mintick',
+  'alert.freq_once_per_bar': 'once_per_bar',
+  'alert.freq_once_per_bar_close': 'once_per_bar_close',
+  'alert.freq_all': 'all',
+  'barmerge.gaps_off': 'gaps_off',
+  'barmerge.gaps_on': 'gaps_on',
+  'barmerge.lookahead_off': 'lookahead_off',
+  'barmerge.lookahead_on': 'lookahead_on',
   'currency.USD': 'USD',
   'currency.EUR': 'EUR',
   'currency.NONE': 'USD',
@@ -1194,6 +1273,11 @@ function extractStrategyConfig(stmts: Stmt[]): StrategyConfig {
       const { name, args } = s.expr;
       if (name === 'strategy' || name === 'indicator' || name === 'study') {
         cfg.isIndicator = name !== 'strategy';
+        if (cfg.isIndicator) {
+          cfg.overlay = false;
+          cfg.title = 'Untitled Indicator';
+          cfg.shorttitle = 'Indicator';
+        }
         const title = extractLiteralString(getArg(args, 0, ['title']));
         if (title) cfg.title = title;
         const shorttitle = extractLiteralString(getArg(args, 1, ['shorttitle']));
@@ -1696,7 +1780,46 @@ export function runPineBacktest(
   };
 
   const getBuiltIn = (name: string, barIdx: number): PineVal | undefined => {
+    if (name in PINE_COLORS) return PINE_COLORS[name];
+    if (name in ENUM_CONSTANTS) return ENUM_CONSTANTS[name];
+    if (enumMap.has(name)) return enumMap.get(name)!;
+    if (name === 'last_bar_index') return Math.max(0, bars.length - 1);
+    if (name === 'bar_index') return barIdx;
+    if (name === 'syminfo.mintick') return 0.01;
+    if (name === 'syminfo.ticker') return 'CHART';
+    if (name === 'syminfo.tickerid') return 'CHART';
+    if (name === 'timeframe.period') return interval;
+    if (name === 'timeframe.isdaily') return interval === '1d';
+    if (name === 'timeframe.isweekly') return interval === '1w';
+    if (name === 'timeframe.ismonthly') return interval === '1M';
+    if (name === 'timeframe.isintraday') return !['1d', '3d', '1w', '1M'].includes(interval);
+    if (name === 'barstate.isfirst') return barIdx === 0;
+    if (name === 'barstate.islast') return barIdx === bars.length - 1;
+    if (name === 'barstate.isconfirmed') return true;
+    if (name === 'barstate.ishistory') return true;
+    if (name === 'barstate.isrealtime') return false;
+    if (name === 'barstate.isnew') return true;
+
     const bar = bars[barIdx];
+    if (!bar) {
+      if (
+        name === 'open' ||
+        name === 'high' ||
+        name === 'low' ||
+        name === 'close' ||
+        name === 'volume' ||
+        name === 'hl2' ||
+        name === 'hlc3' ||
+        name === 'ohlc4' ||
+        name === 'hlcc4' ||
+        name === 'time' ||
+        name === 'strategy.equity'
+      ) {
+        return NaN;
+      }
+      return undefined;
+    }
+
     switch (name) {
       case 'open': return bar.open;
       case 'high': return bar.high;
@@ -1707,8 +1830,6 @@ export function runPineBacktest(
       case 'hlc3': return (bar.high + bar.low + bar.close) / 3;
       case 'ohlc4': return (bar.open + bar.high + bar.low + bar.close) / 4;
       case 'hlcc4': return (bar.high + bar.low + bar.close * 2) / 4;
-      case 'bar_index': return barIdx;
-      case 'last_bar_index': return bars.length - 1;
       case 'time': return bar.time * 1000;
       case 'strategy.position_size': return currentPositionQty();
       case 'strategy.position_avg_price': return currentPositionAvgPrice();
@@ -1716,14 +1837,7 @@ export function runPineBacktest(
       case 'strategy.opentrades': return openLots.length;
       case 'strategy.closedtrades': return trades.filter((t) => !t.isOpen).length;
       case 'strategy.netprofit': return cumulativePnl;
-      case 'barstate.isfirst': return barIdx === 0;
-      case 'barstate.islast': return barIdx === bars.length - 1;
-      case 'barstate.isconfirmed': return true;
-      case 'barstate.ishistory': return true;
       default:
-        if (name in PINE_COLORS) return PINE_COLORS[name];
-        if (name in ENUM_CONSTANTS) return ENUM_CONSTANTS[name];
-        if (enumMap.has(name)) return enumMap.get(name)!;
         return undefined;
     }
   };
@@ -1735,19 +1849,16 @@ export function runPineBacktest(
         if (localScopes[s].has(name)) return localScopes[s].get(name)!;
       }
     }
-    const builtIn = getBuiltIn(name, curBarIdx - offset >= 0 ? curBarIdx - offset : -1);
-    if (curBarIdx - offset < 0) {
-      const test = getBuiltIn(name, 0);
-      if (test !== undefined) return NaN;
-    } else if (builtIn !== undefined) {
-      return builtIn;
+    const targetIdx = curBarIdx - offset;
+    const builtIn = getBuiltIn(name, targetIdx);
+    if (builtIn !== undefined) {
+      return targetIdx < 0 ? NaN : builtIn;
     }
     if (offset === 0) {
       return varValues.has(name) ? varValues.get(name)! : NaN;
     }
     const hist = varHistory.get(name);
     if (!hist) return NaN;
-    const targetIdx = curBarIdx - offset;
     if (targetIdx < 0 || targetIdx >= hist.length) return NaN;
     return hist[targetIdx];
   };
@@ -2044,17 +2155,32 @@ export function runPineBacktest(
 
     // Color helpers
     if (name === 'color.new') {
-      const c = String(evalExpr(getArg(args, 0, ['color'])!) ?? '#0ea5e9');
+      const colArg = getArg(args, 0, ['color']);
+      const c = colArg ? String(evalExpr(colArg) ?? '#2962ff') : '#2962ff';
       const transp = toNum(evalExpr(getArg(args, 1, ['transp']) ?? { kind: 'num', value: 0, line }));
       return colorWithAlpha(c, Number.isFinite(transp) ? transp : 0);
     }
     if (name === 'color.rgb') {
-      const r = Math.round(toNum(evalExpr(args[0].expr)));
-      const g = Math.round(toNum(evalExpr(args[1].expr)));
-      const b = Math.round(toNum(evalExpr(args[2].expr)));
+      const r = Math.round(toNum(args[0] ? evalExpr(args[0].expr) : 41));
+      const g = Math.round(toNum(args[1] ? evalExpr(args[1].expr) : 98));
+      const b = Math.round(toNum(args[2] ? evalExpr(args[2].expr) : 255));
       const transp = args[3] ? toNum(evalExpr(args[3].expr)) : 0;
       const a = Math.max(0, Math.min(1, 1 - (Number.isFinite(transp) ? transp : 0) / 100));
       return `rgba(${r}, ${g}, ${b}, ${a.toFixed(2)})`;
+    }
+    if (name === 'color.from_gradient') {
+      const botCol = getArg(args, 3, ['bottom_color']);
+      const topCol = getArg(args, 4, ['top_color']);
+      const v = toNum(args[0] ? evalExpr(args[0].expr) : 0);
+      const lo = toNum(args[1] ? evalExpr(args[1].expr) : 0);
+      const hi = toNum(args[2] ? evalExpr(args[2].expr) : 100);
+      const ratio = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+      return ratio >= 0.5
+        ? String(topCol ? evalExpr(topCol) ?? '#089981' : '#089981')
+        : String(botCol ? evalExpr(botCol) ?? '#f23645' : '#f23645');
+    }
+    if (name === 'color.r' || name === 'color.g' || name === 'color.b' || name === 'color.t') {
+      return 0;
     }
 
     // Math library
@@ -2351,6 +2477,97 @@ export function runPineBacktest(
           const st = getState<RollingWindowState>(stateKey, () => ({ values: [] }));
           return stepLinreg(st, src, len, off);
         }
+        case 'mom': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const len = toNum(evalExpr(getArg(args, 1, ['length'])!));
+          const st = getState<RollingWindowState>(stateKey, () => ({ values: [] }));
+          return stepChange(st, src, len);
+        }
+        case 'range': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const len = toNum(evalExpr(getArg(args, 1, ['length'])!));
+          const stHi = getState<RollingWindowState>(`${stateKey}:hi`, () => ({ values: [] }));
+          const stLo = getState<RollingWindowState>(`${stateKey}:lo`, () => ({ values: [] }));
+          return stepHighest(stHi, src, len) - stepLowest(stLo, src, len);
+        }
+        case 'bbw': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const len = toNum(evalExpr(getArg(args, 1, ['length'])!));
+          const mult = args[2] ? toNum(evalExpr(args[2].expr)) : 2;
+          const stM = getState<RollingWindowState>(`${stateKey}:m`, () => ({ values: [] }));
+          const stS = getState<RollingWindowState>(`${stateKey}:s`, () => ({ values: [] }));
+          const basis = stepSma(stM, src, len);
+          const sd = stepStdev(stS, src, len);
+          return basis !== 0 ? (2 * mult * sd) / basis : NaN;
+        }
+        case 'kc': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const len = toNum(evalExpr(getArg(args, 1, ['length'])!));
+          const mult = args[2] ? toNum(evalExpr(args[2].expr)) : 1.5;
+          const stE = getState<EmaState>(`${stateKey}:e`, () => ({ prev: NaN, count: 0, seedSum: 0 }));
+          const stA = getState<AtrState>(`${stateKey}:a`, () => ({
+            prevClose: NaN,
+            rma: { prev: NaN, count: 0, seedSum: 0 },
+          }));
+          const mid = stepEma(stE, src, len);
+          const band = stepAtr(stA, bar.high, bar.low, bar.close, len) * mult;
+          return [mid, mid + band, mid - band];
+        }
+        case 'hma': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const len = Math.max(1, Math.round(toNum(evalExpr(getArg(args, 1, ['length'])!))));
+          const half = Math.max(1, Math.round(len / 2));
+          const sq = Math.max(1, Math.round(Math.sqrt(len)));
+          const st1 = getState<RollingWindowState>(`${stateKey}:w1`, () => ({ values: [] }));
+          const st2 = getState<RollingWindowState>(`${stateKey}:w2`, () => ({ values: [] }));
+          const st3 = getState<RollingWindowState>(`${stateKey}:w3`, () => ({ values: [] }));
+          const raw = 2 * stepWma(st1, src, half) - stepWma(st2, src, len);
+          return stepWma(st3, raw, sq);
+        }
+        case 'swma': {
+          const src = toNum(evalExpr(getArg(args, 0, ['source'])!));
+          const st = getState<RollingWindowState>(stateKey, () => ({ values: [] }));
+          st.values.push(src);
+          if (st.values.length > 4) st.values.shift();
+          if (st.values.length < 4) return NaN;
+          return (st.values[0] + 2 * st.values[1] + 2 * st.values[2] + st.values[3]) / 6;
+        }
+        case 'pivothigh': {
+          const hasSrc = args.length >= 3;
+          const src = hasSrc ? toNum(evalExpr(args[0].expr)) : bar.high;
+          const left = Math.max(1, Math.round(toNum(evalExpr(args[hasSrc ? 1 : 0].expr))));
+          const right = Math.max(1, Math.round(toNum(evalExpr(args[hasSrc ? 2 : 1].expr))));
+          const st = getState<RollingWindowState>(stateKey, () => ({ values: [] }));
+          st.values.push(src);
+          const win = left + right + 1;
+          if (st.values.length > win) st.values.shift();
+          if (st.values.length < win) return NaN;
+          const cand = st.values[left];
+          if (!Number.isFinite(cand)) return NaN;
+          for (let j = 0; j < win; j++) {
+            if (j === left) continue;
+            if (st.values[j] >= cand) return NaN;
+          }
+          return cand;
+        }
+        case 'pivotlow': {
+          const hasSrc = args.length >= 3;
+          const src = hasSrc ? toNum(evalExpr(args[0].expr)) : bar.low;
+          const left = Math.max(1, Math.round(toNum(evalExpr(args[hasSrc ? 1 : 0].expr))));
+          const right = Math.max(1, Math.round(toNum(evalExpr(args[hasSrc ? 2 : 1].expr))));
+          const st = getState<RollingWindowState>(stateKey, () => ({ values: [] }));
+          st.values.push(src);
+          const win = left + right + 1;
+          if (st.values.length > win) st.values.shift();
+          if (st.values.length < win) return NaN;
+          const cand = st.values[left];
+          if (!Number.isFinite(cand)) return NaN;
+          for (let j = 0; j < win; j++) {
+            if (j === left) continue;
+            if (st.values[j] <= cand) return NaN;
+          }
+          return cand;
+        }
         default:
           throw new PineSyntaxError(`Unsupported ta function '${name}'`, line);
       }
@@ -2441,7 +2658,8 @@ export function runPineBacktest(
 
     // Plotting calls
     if (name === 'plot') {
-      const val = toNum(evalExpr(getArg(args, 0, ['series'])!));
+      const seriesArg = getArg(args, 0, ['series']);
+      const val = seriesArg ? toNum(evalExpr(seriesArg)) : NaN;
       const id = `plot_${callId}`;
       let series = plotMap.get(id);
       if (!series) {
@@ -2484,35 +2702,39 @@ export function runPineBacktest(
       const id = `hline_${callId}`;
       if (!hlineSeen.has(id)) {
         hlineSeen.add(id);
-        const price = toNum(evalExpr(getArg(args, 0, ['price'])!));
+        const priceArg = getArg(args, 0, ['price']);
+        const price = priceArg ? toNum(evalExpr(priceArg)) : NaN;
         const titleE = getArg(args, 1, ['title']);
         const colorE = getArg(args, 2, ['color']);
         const lsE = getArg(args, 3, ['linestyle']);
         const forceOvE = getArg(args, -1, ['force_overlay']);
         const lsRaw = lsE ? String(evalExpr(lsE) ?? 'dashed') : 'dashed';
-        hlines.push({
-          id,
-          price,
-          title: titleE ? String(evalExpr(titleE) ?? '') : '',
-          color: colorE ? String(evalExpr(colorE) ?? '#64748b') : '#64748b',
-          linestyle: lsRaw === 'solid' || lsRaw === 'dotted' ? lsRaw : 'dashed',
-          overlay: forceOvE ? toBool(evalExpr(forceOvE)) : config.overlay,
-        });
+        if (Number.isFinite(price)) {
+          hlines.push({
+            id,
+            price,
+            title: titleE ? String(evalExpr(titleE) ?? '') : '',
+            color: colorE ? String(evalExpr(colorE) ?? '#64748b') : '#64748b',
+            linestyle: lsRaw === 'solid' || lsRaw === 'dotted' ? lsRaw : 'dashed',
+            overlay: forceOvE ? toBool(evalExpr(forceOvE)) : config.overlay,
+          });
+        }
       }
       return null;
     }
 
-    if (name === 'plotshape') {
-      const show = toBool(evalExpr(getArg(args, 0, ['series'])!));
+    if (name === 'plotshape' || name === 'plotchar') {
+      const seriesArg = getArg(args, 0, ['series']);
+      const show = seriesArg ? toBool(evalExpr(seriesArg)) : false;
       if (show) {
         const id = `shape_${callId}`;
         let sh = shapeMap.get(id);
         if (!sh) {
           const titleE = getArg(args, 1, ['title']);
-          const styleE = getArg(args, 2, ['style']);
+          const styleE = name === 'plotchar' ? undefined : getArg(args, 2, ['style']);
           const locE = getArg(args, 3, ['location']);
           const colE = getArg(args, 4, ['color']);
-          const txtE = getArg(args, 5, ['text']);
+          const txtE = getArg(args, name === 'plotchar' ? 2 : 5, name === 'plotchar' ? ['char', 'text'] : ['text']);
           const locRaw = locE ? String(evalExpr(locE) ?? 'abovebar') : 'abovebar';
           sh = {
             id,
@@ -2542,6 +2764,41 @@ export function runPineBacktest(
         }
       }
       return null;
+    }
+
+    // Visual / alert / drawing helpers accepted cleanly so real Pine v6 indicators run without throwing
+    if (
+      name === 'fill' ||
+      name === 'alertcondition' ||
+      name === 'alert' ||
+      name === 'barcolor' ||
+      name === 'plotarrow' ||
+      name === 'plotcandle' ||
+      name === 'plotbar' ||
+      name === 'runtime.error' ||
+      name.startsWith('label.') ||
+      name.startsWith('line.') ||
+      name.startsWith('box.') ||
+      name.startsWith('table.') ||
+      name.startsWith('polyline.') ||
+      name.startsWith('log.')
+    ) {
+      return null;
+    }
+
+    // Single-timeframe fallback for request.security / request.security_lower_tf
+    if (name === 'request.security' || name === 'request.security_lower_tf') {
+      const exprArg = getArg(args, 2, ['expression']);
+      return exprArg ? evalExpr(exprArg) : NaN;
+    }
+
+    if (name === 'timeframe.in_seconds') {
+      const tfMap: Record<string, number> = {
+        '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800,
+        '1h': 3600, '2h': 7200, '4h': 14400, '6h': 21600, '12h': 43200,
+        '1d': 86400, '3d': 259200, '1w': 604800, '1M': 2592000,
+      };
+      return tfMap[interval] ?? 86400;
     }
 
     // User-defined function call

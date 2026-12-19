@@ -3,24 +3,34 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Calendar,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   Eye,
   EyeOff,
   Loader2,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   Square,
   Trash2,
 } from 'lucide-react';
-import { fetchMarketDataset, isCryptoPair } from '../data/marketData';
+import {
+  fetchCcxtTicker,
+  fetchMarketDataset,
+  formatBarDate,
+  isCryptoPair,
+  timeframeToSeconds,
+} from '../data/marketData';
 import { runPineBacktest } from '../engine/pineEngine';
 import type {
   CcxtExchangeId,
   ChartDrawing,
   DateRange,
+  LiveTickerSnapshot,
   ManualBacktestState,
   ManualTrade,
   MarketDataset,
@@ -81,6 +91,16 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 5>(1);
   const [localDrawings, setLocalDrawings] = useState<ChartDrawing[]>([]);
+  const [journalOpen, setJournalOpen] = useState(true);
+  const [dataMode, setDataMode] = useState<'replay' | 'live'>('replay');
+  const [liveTicker, setLiveTicker] = useState<LiveTickerSnapshot | null>(null);
+  const [liveTick, setLiveTick] = useState<{
+    price: number;
+    direction: 'up' | 'down' | 'flat';
+    seq: number;
+  } | null>(null);
+  const lastLivePxRef = useRef<number | null>(null);
+  const liveSeqRef = useRef(0);
 
   const stateRef = useRef(manualState);
   stateRef.current = manualState;
@@ -150,9 +170,15 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
     return sliced.length >= 5 ? sliced : dataset.bars;
   }, [dataset, startDate, endDate]);
 
+  const isLiveMode = dataMode === 'live';
   const minBarIdx = Math.min(20, Math.max(1, fullBars.length));
-  const clampedIdx = Math.min(Math.max(minBarIdx, manualState.barIndex || minBarIdx), Math.max(minBarIdx, fullBars.length));
-  const visibleBars = useMemo(() => fullBars.slice(0, clampedIdx), [fullBars, clampedIdx]);
+  const clampedIdx = isLiveMode
+    ? Math.max(1, fullBars.length)
+    : Math.min(Math.max(minBarIdx, manualState.barIndex || minBarIdx), Math.max(minBarIdx, fullBars.length));
+  const visibleBars = useMemo(
+    () => (isLiveMode ? fullBars : fullBars.slice(0, clampedIdx)),
+    [fullBars, clampedIdx, isLiveMode]
+  );
   const currentBar = visibleBars[visibleBars.length - 1];
 
   // Optional Pine strategy signals overlay so user can test manually alongside their script
@@ -407,13 +433,122 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
     onChangeManualState({ ...cur, trades: updated });
   }, [currentBar, activeSymbol, clampedIdx, closeTradeRecord, onChangeManualState]);
 
-  // Playback timer
+  // Playback timer (only in replay mode)
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || isLiveMode) return;
     const ms = speed === 1 ? 650 : speed === 2 ? 300 : 120;
     const id = window.setInterval(stepForward, ms);
     return () => window.clearInterval(id);
-  }, [playing, speed, stepForward]);
+  }, [playing, speed, stepForward, isLiveMode]);
+
+  // Live CCXT ticker polling (updates forming candle + checks SL/TP hits in real time)
+  useEffect(() => {
+    if (!isLiveMode || !isCryptoPair(activeSymbol) || dataset?.source !== 'ccxt') {
+      return;
+    }
+    let cancelled = false;
+    const tfSec = timeframeToSeconds(timeframe);
+
+    const poll = async () => {
+      const snap = await fetchCcxtTicker(exchange, activeSymbol);
+      if (cancelled || !snap) return;
+
+      const prevPx = lastLivePxRef.current;
+      const direction: 'up' | 'down' | 'flat' =
+        prevPx === null || snap.last === prevPx
+          ? 'flat'
+          : snap.last > prevPx
+            ? 'up'
+            : 'down';
+      lastLivePxRef.current = snap.last;
+      liveSeqRef.current += 1;
+      setLiveTicker(snap);
+      setLiveTick({ price: snap.last, direction, seq: liveSeqRef.current });
+
+      const tickSec = Math.floor(snap.timestamp / 1000);
+      const bucketSec = Math.floor(tickSec / tfSec) * tfSec;
+
+      setDataset((prev) => {
+        if (!prev || prev.source !== 'ccxt' || prev.bars.length === 0) return prev;
+        const bars = prev.bars;
+        const last = bars[bars.length - 1];
+        if (bucketSec > last.time) {
+          const nextBar = {
+            time: bucketSec,
+            date: formatBarDate(bucketSec, prev.interval),
+            open: last.close,
+            high: Math.max(last.close, snap.last),
+            low: Math.min(last.close, snap.last),
+            close: snap.last,
+            volume: 0,
+          };
+          const nextBars = bars.length >= 1000 ? [...bars.slice(1), nextBar] : [...bars, nextBar];
+          return { ...prev, bars: nextBars };
+        }
+        const updatedLast = {
+          ...last,
+          close: snap.last,
+          high: Math.max(last.high, snap.last),
+          low: Math.min(last.low, snap.last),
+        };
+        if (
+          updatedLast.close === last.close &&
+          updatedLast.high === last.high &&
+          updatedLast.low === last.low
+        ) {
+          return prev;
+        }
+        return { ...prev, bars: [...bars.slice(0, -1), updatedLast] };
+      });
+
+      // Check SL / TP against live tick
+      const cur = stateRef.current;
+      const active = cur.trades.find((t) => t.isOpen && t.symbol === activeSymbol);
+      if (active) {
+        let hitPrice: number | null = null;
+        let reason: ManualTrade['reason'] | null = null;
+        if (active.direction === 'long') {
+          if (active.stopLoss && snap.last <= active.stopLoss) {
+            hitPrice = active.stopLoss;
+            reason = 'SL';
+          } else if (active.takeProfit && snap.last >= active.takeProfit) {
+            hitPrice = active.takeProfit;
+            reason = 'TP';
+          }
+        } else {
+          if (active.stopLoss && snap.last >= active.stopLoss) {
+            hitPrice = active.stopLoss;
+            reason = 'SL';
+          } else if (active.takeProfit && snap.last <= active.takeProfit) {
+            hitPrice = active.takeProfit;
+            reason = 'TP';
+          }
+        }
+        if (hitPrice !== null && reason !== null) {
+          const updated = cur.trades.map((t) =>
+            t.id === active.id
+              ? closeTradeRecord(
+                  cur,
+                  active,
+                  Math.max(0, fullBars.length - 1),
+                  formatBarDate(Math.floor(snap.timestamp / 1000), timeframe),
+                  hitPrice!,
+                  reason!
+                )
+              : t
+          );
+          onChangeManualState({ ...cur, trades: updated });
+        }
+      }
+    };
+
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isLiveMode, activeSymbol, exchange, timeframe, dataset?.source, fullBars.length, closeTradeRecord, onChangeManualState]);
 
   // Keyboard shortcuts: B = Long, S = Short, C = Close, Space = Play/Pause, Arrows = Step
   useEffect(() => {
@@ -561,51 +696,137 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
               onDeleteDrawing={(id) =>
                 setLocalDrawings((prev) => prev.filter((x) => x.id !== id))
               }
-              isReplayActive={true}
+              isReplayActive={!isLiveMode}
+              isLiveTicking={isLiveMode && dataset?.source === 'ccxt'}
+              liveTick={isLiveMode ? liveTick : null}
               timeframe={timeframe}
               strategyTitle={
                 manualState.showStrategySignals ? strategyTitle : `Paper · ${activeSymbol}`
               }
               strategyOnChart={true}
               strategyVisible={true}
+              positionOverlay={
+                openTrade
+                  ? {
+                      id: openTrade.id,
+                      side: openTrade.direction,
+                      entryPrice: openTrade.entryPrice,
+                      qty: openTrade.qty,
+                      sizeUsd: openTrade.sizeUsd,
+                      stopLoss: openTrade.stopLoss,
+                      takeProfit: openTrade.takeProfit,
+                    }
+                  : null
+              }
+              onUpdatePositionSlTp={(posId, stopLoss, takeProfit) => {
+                const cur = stateRef.current;
+                onChangeManualState({
+                  ...cur,
+                  trades: cur.trades.map((t) =>
+                    t.id === posId ? { ...t, stopLoss, takeProfit } : t
+                  ),
+                });
+              }}
+              onClosePosition={() => handleClosePosition()}
             />
           </div>
 
-          {/* Replay Playback Bar under chart */}
+          {/* Replay Playback Bar OR Live Feed Bar under chart */}
           <div className="px-3 py-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex items-center gap-1 text-[11px] text-[#787b86]">
-                <Calendar className="w-3.5 h-3.5" />
-                <input
-                  type="date"
-                  value={currentBar?.date.slice(0, 10) || firstDate}
-                  min={firstDate || undefined}
-                  max={lastDate || undefined}
-                  onChange={(e) => handleJumpDate(e.target.value)}
-                  aria-label="Paper trading replay date"
-                  className="px-1.5 py-0.5 text-[11px] font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded cursor-pointer"
-                />
-              </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-0.5 rounded bg-[#e0e3eb]/70 dark:bg-[#131722] text-[10px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDataMode('replay');
+                    setLiveTicker(null);
+                  }}
+                  className={`px-2 py-0.5 rounded cursor-pointer ${
+                    !isLiveMode
+                      ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
+                      : 'text-[#787b86]'
+                  }`}
+                >
+                  Replay
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlaying(false);
+                    setDataMode('live');
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded cursor-pointer ${
+                    isLiveMode
+                      ? 'bg-white dark:bg-[#2a2e39] text-[#089981]'
+                      : 'text-[#787b86]'
+                  }`}
+                >
+                  <Radio className="w-2.5 h-2.5" />
+                  Live
+                </button>
+              </div>
 
-              <input
-                type="range"
-                min={minBarIdx}
-                max={Math.max(minBarIdx, fullBars.length)}
-                value={clampedIdx}
-                onChange={(e) => {
-                  setPlaying(false);
-                  onChangeManualState({ ...manualState, barIndex: Number(e.target.value) });
-                }}
-                aria-label="Paper trading replay scrubber"
-                className="w-28 sm:w-44 h-1 accent-[#2962ff] cursor-pointer"
-              />
+              {isLiveMode ? (
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#787b86]">
+                  <span>
+                    Last{' '}
+                    <strong className="text-[#131722] dark:text-white">
+                      {formatPrice(liveTicker?.last ?? currentBar?.close ?? 0)}
+                    </strong>
+                  </span>
+                  {liveTicker?.bid && (
+                    <span>Bid {formatPrice(liveTicker.bid)}</span>
+                  )}
+                  {liveTicker?.ask && (
+                    <span>Ask {formatPrice(liveTicker.ask)}</span>
+                  )}
+                  {typeof liveTicker?.changePct === 'number' && (
+                    <span className={liveTicker.changePct >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}>
+                      {liveTicker.changePct >= 0 ? '+' : ''}
+                      {liveTicker.changePct.toFixed(2)}%
+                    </span>
+                  )}
+                  <span className="text-[10px]">
+                    {dataset?.source === 'ccxt' ? `${exchange.toUpperCase()} real-time` : 'Reference series'}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-[#787b86]">
+                    <Calendar className="w-3.5 h-3.5" />
+                    <input
+                      type="date"
+                      value={currentBar?.date.slice(0, 10) || firstDate}
+                      min={firstDate || undefined}
+                      max={lastDate || undefined}
+                      onChange={(e) => handleJumpDate(e.target.value)}
+                      aria-label="Paper trading replay date"
+                      className="px-1.5 py-0.5 text-[11px] font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded cursor-pointer"
+                    />
+                  </label>
 
-              <span className="font-mono text-[10px] text-[#787b86] tabular-nums">
-                Bar {clampedIdx}/{fullBars.length}
-              </span>
+                  <input
+                    type="range"
+                    min={minBarIdx}
+                    max={Math.max(minBarIdx, fullBars.length)}
+                    value={clampedIdx}
+                    onChange={(e) => {
+                      setPlaying(false);
+                      onChangeManualState({ ...manualState, barIndex: Number(e.target.value) });
+                    }}
+                    aria-label="Paper trading replay scrubber"
+                    className="w-28 sm:w-44 h-1 accent-[#2962ff] cursor-pointer"
+                  />
+
+                  <span className="font-mono text-[10px] text-[#787b86] tabular-nums">
+                    Bar {clampedIdx}/{fullBars.length}
+                  </span>
+                </>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            {!isLiveMode ? (
+              <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={stepBack}
@@ -669,6 +890,17 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                 <span>Reset</span>
               </button>
             </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResetSession}
+                title="Clear paper trades for this pair"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Clear Trades</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -993,11 +1225,28 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
       </div>
 
       {/* Bottom Editable Paper Trade Journal */}
-      <div className="h-[148px] border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex flex-col shrink-0 overflow-hidden">
+      <div
+        className={`${
+          journalOpen ? 'h-[148px]' : 'h-auto'
+        } border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex flex-col shrink-0 overflow-hidden`}
+      >
         <div className="px-3 py-1 border-b border-[#e0e3eb]/70 dark:border-[#2a2e39]/70 flex items-center justify-between text-[11px] bg-[#f8f9fd]/70 dark:bg-[#1e222d]/60 shrink-0">
-          <span className="font-semibold text-[#131722] dark:text-[#d1d4dc]">
-            Paper Trade Journal ({symbolTrades.length})
-          </span>
+          <button
+            type="button"
+            onClick={() => setJournalOpen((v) => !v)}
+            aria-expanded={journalOpen}
+            className="inline-flex items-center gap-1.5 font-semibold text-[#131722] dark:text-[#d1d4dc] hover:text-[#2962ff] dark:hover:text-[#5b8cff] transition-colors cursor-pointer"
+          >
+            {journalOpen ? (
+              <ChevronDown className="w-3.5 h-3.5 text-[#787b86]" />
+            ) : (
+              <ChevronUp className="w-3.5 h-3.5 text-[#787b86]" />
+            )}
+            <span>Paper Trade Journal ({symbolTrades.length})</span>
+            <span className="text-[10px] font-normal text-[#787b86]">
+              {journalOpen ? 'Hide' : 'Show'}
+            </span>
+          </button>
           {symbolTrades.length > 0 && (
             <button
               type="button"
@@ -1010,6 +1259,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
           )}
         </div>
 
+        {journalOpen && (
         <div className="flex-1 overflow-auto">
           {symbolTrades.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-[#787b86] px-4 text-center">
@@ -1112,6 +1362,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
             </table>
           )}
         </div>
+        )}
       </div>
     </div>
   );

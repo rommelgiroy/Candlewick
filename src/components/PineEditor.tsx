@@ -1,5 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SlidersHorizontal, Download, Upload, Save, FilePlus2, Play } from 'lucide-react';
+import {
+  Activity,
+  ChevronDown,
+  Download,
+  FilePlus2,
+  LineChart,
+  Play,
+  Save,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  Upload,
+} from 'lucide-react';
 import { highlightPineLine } from '../engine/pineSyntax';
 import type {
   DiagnosticMessage,
@@ -13,10 +25,14 @@ interface PineEditorProps {
   onRun: () => void;
   onSave: () => void;
   onNew: () => void;
+  onNewIndicator: (overlay: boolean) => void;
   onExport: () => void;
   onImport: (code: string, name: string) => void;
   strategyName: string;
   isDirty: boolean;
+  isIndicator?: boolean;
+  isBuiltIn?: boolean;
+  onDelete?: () => void;
   inputs: PineInputDef[];
   inputOverrides: PineInputOverrides;
   onChangeInputOverride: (varName: string, value: number | boolean | string) => void;
@@ -32,10 +48,14 @@ export const PineEditor: React.FC<PineEditorProps> = ({
   onRun,
   onSave,
   onNew,
+  onNewIndicator,
   onExport,
   onImport,
   strategyName,
   isDirty,
+  isIndicator = false,
+  isBuiltIn = true,
+  onDelete,
   inputs,
   inputOverrides,
   onChangeInputOverride,
@@ -45,13 +65,31 @@ export const PineEditor: React.FC<PineEditorProps> = ({
   pineVersion = 6,
 }) => {
   const [showInputs, setShowInputs] = useState(false);
+  const [showNewMenu, setShowNewMenu] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [cursorLine, setCursorLine] = useState(1);
   const [cursorCol, setCursorCol] = useState(1);
+
+  useEffect(() => {
+    setConfirmDelete(false);
+  }, [strategyName]);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const newMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showNewMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
+        setShowNewMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutside);
+    return () => window.removeEventListener('mousedown', handleOutside);
+  }, [showNewMenu]);
 
   const lines = useMemo(() => code.split('\n'), [code]);
   const highlightedLines = useMemo(
@@ -191,7 +229,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
             {strategyName}
           </span>
           <span className="text-[11px] font-mono text-[#787b86] whitespace-nowrap shrink-0">
-            Pine v{pineVersion}{isDirty ? ' · Unsaved' : ''}
+            {isIndicator ? 'Indicator' : 'Strategy'} · Pine v{pineVersion}{isDirty ? ' · Unsaved' : ''}
           </span>
         </div>
 
@@ -199,7 +237,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
           <button
             type="button"
             onClick={() => setShowInputs((v) => !v)}
-            title="Toggle strategy input parameters"
+            title="Toggle script input parameters"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showInputs
                 ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
@@ -210,14 +248,82 @@ export const PineEditor: React.FC<PineEditorProps> = ({
             <span>Inputs ({inputs.length})</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onNew}
-            title="New blank strategy"
-            className="p-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-          >
-            <FilePlus2 className="w-3.5 h-3.5" />
-          </button>
+          <div ref={newMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowNewMenu((v) => !v)}
+              title="Create new Pine v6 indicator or strategy"
+              className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showNewMenu
+                  ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FilePlus2 className="w-3.5 h-3.5" />
+              <span>New</span>
+              <ChevronDown className="w-3 h-3 opacity-75" />
+            </button>
+
+            {showNewMenu && (
+              <div className="absolute right-0 top-full mt-1 z-40 w-56 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    onNewIndicator(true);
+                  }}
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                >
+                  <LineChart className="w-4 h-4 text-[#2962ff] mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                      New Indicator (Overlay)
+                    </div>
+                    <div className="text-[10px] text-[#787b86]">
+                      Plots directly on price candles
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    onNewIndicator(false);
+                  }}
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                >
+                  <Activity className="w-4 h-4 text-[#a855f7] mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                      New Indicator (Oscillator)
+                    </div>
+                    <div className="text-[10px] text-[#787b86]">
+                      Opens in sub-pane below chart
+                    </div>
+                  </div>
+                </button>
+                <div className="my-1 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowNewMenu(false);
+                    onNew();
+                  }}
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                >
+                  <TrendingUp className="w-4 h-4 text-[#089981] mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                      New Strategy
+                    </div>
+                    <div className="text-[10px] text-[#787b86]">
+                      Backtestable entry &amp; exit rules
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
@@ -253,6 +359,40 @@ export const PineEditor: React.FC<PineEditorProps> = ({
             <Save className="w-3.5 h-3.5" />
             <span>Save</span>
           </button>
+
+          {!isBuiltIn && onDelete && (
+            confirmDelete ? (
+              <div className="inline-flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDelete(false);
+                    onDelete();
+                  }}
+                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[#f23645] hover:bg-[#d32f3f] rounded cursor-pointer whitespace-nowrap"
+                >
+                  Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="px-1.5 py-1 text-[11px] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                title={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
+                aria-label={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
+                className="p-1.5 text-slate-500 hover:text-[#f23645] hover:bg-[#f23645]/10 rounded-md transition-colors shrink-0 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )
+          )}
 
           <button
             type="button"
@@ -456,16 +596,46 @@ export const PineEditor: React.FC<PineEditorProps> = ({
       </div>
 
       {/* Inline Error Banner or Subtle Footer */}
-      {errorLines.size > 0 ? (
-        <div className="px-3 py-1.5 bg-rose-50 dark:bg-rose-950/50 border-t border-rose-200 dark:border-rose-900/70 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3 shrink-0">
-          <span className="truncate font-mono">
-            Line {Array.from(errorLines.values())[0].line}: {Array.from(errorLines.values())[0].message}
-          </span>
-          <span className="text-[11px] whitespace-nowrap shrink-0 text-rose-600/80 dark:text-rose-400/80">
-            Syntax error
-          </span>
-        </div>
-      ) : (
+      {errorLines.size > 0 ? (() => {
+        const firstErr = Array.from(errorLines.values())[0];
+        const errLineText = lines[Math.max(0, firstErr.line - 1)] ?? '';
+        const jumpToError = () => {
+          const ta = textareaRef.current;
+          if (!ta) return;
+          const targetLine = Math.max(1, Math.min(lines.length, firstErr.line));
+          let pos = 0;
+          for (let i = 0; i < targetLine - 1; i++) pos += lines[i].length + 1;
+          ta.focus();
+          ta.setSelectionRange(pos, pos + (lines[targetLine - 1]?.length ?? 0));
+          ta.scrollTop = Math.max(0, (targetLine - 4) * 20);
+          syncScroll();
+          setCursorLine(targetLine);
+          setCursorCol(1);
+        };
+        return (
+          <div className="px-3 py-1.5 bg-rose-50 dark:bg-rose-950/50 border-t border-rose-200 dark:border-rose-900/70 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={jumpToError}
+              title="Click to jump to error line"
+              className="truncate font-mono text-left hover:underline cursor-pointer"
+            >
+              Line {firstErr.line}: {firstErr.message}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(
+                  `Line ${firstErr.line}: ${firstErr.message}\n${errLineText}`
+                );
+              }}
+              className="px-2 py-0.5 text-[10px] font-medium rounded border border-rose-300/70 dark:border-rose-800 hover:bg-rose-100 dark:hover:bg-rose-900/50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Copy error
+            </button>
+          </div>
+        );
+      })() : (
         <div className="px-3 py-1 bg-[#f8f9fd] dark:bg-[#1e222d] border-t border-[#e0e3eb] dark:border-[#2a2e39] flex items-center justify-between text-[11px] text-[#787b86] font-mono tabular-nums shrink-0">
           <span>
             Ln {cursorLine}, Col {cursorCol}
