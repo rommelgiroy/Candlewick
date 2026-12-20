@@ -236,6 +236,40 @@ export const INDICATOR_CATALOG: IndicatorMeta[] = [
       { key: 'lineWidth', label: 'Line Width', kind: 'width', section: 'style' },
     ],
   },
+  {
+    type: 'volume',
+    name: 'Volume',
+    shortName: 'Vol',
+    group: 'Classic',
+    category: 'Oscillator',
+    description: 'Volume histogram with moving average',
+    defaultParams: {
+      maType: 'sma',
+      maLength: 20,
+      color: '#0fa981',
+      bearColor: '#e53945',
+      maColor: '#2962ff',
+      lineWidth: 1.5,
+    },
+    fields: [
+      {
+        key: 'maType',
+        label: 'Volume MA',
+        kind: 'select',
+        section: 'inputs',
+        options: [
+          { value: 'sma', label: 'SMA' },
+          { value: 'ema', label: 'EMA' },
+          { value: 'none', label: 'None' },
+        ],
+      },
+      { key: 'maLength', label: 'MA Length', kind: 'int', section: 'inputs', min: 1, max: 200, step: 1 },
+      { key: 'color', label: 'Up Color', kind: 'color', section: 'style' },
+      { key: 'bearColor', label: 'Down Color', kind: 'color', section: 'style' },
+      { key: 'maColor', label: 'MA Color', kind: 'color', section: 'style' },
+      { key: 'lineWidth', label: 'MA Width', kind: 'width', section: 'style' },
+    ],
+  },
 
   // ---- Top 10 LuxAlgo-Style Indicators ----
   {
@@ -593,6 +627,11 @@ export function formatIndicatorLabel(inst: QuickIndicatorInstance): string {
       const sig = Math.max(1, Math.round(getNum(inst, 'signal', 9)));
       return `MACD ${fast},${slow},${sig}${srcSuffix}`;
     }
+    case 'volume': {
+      const maType = String(inst.params.maType ?? 'sma');
+      const maLen = Math.max(1, Math.round(getNum(inst, 'maLength', 20)));
+      return maType === 'none' ? 'Volume' : `Vol (${maType.toUpperCase()} ${maLen})`;
+    }
     case 'smc':
       return `SMC (${Math.round(getNum(inst, 'swingLen', 10))})`;
     case 'signals_overlays':
@@ -796,6 +835,7 @@ export function computeQuickIndicators(
       const ob = Math.max(51, Math.min(99, Math.round(getNum(inst, 'overbought', 70))));
       const os = Math.max(1, Math.min(49, Math.round(getNum(inst, 'oversold', 30))));
       const st = { prevSrc: NaN, avgGain: NaN, avgLoss: NaN, count: 0, gainSum: 0, lossSum: 0 };
+      const paneId = `qi-${inst.id}`;
       plots.push({
         id: `qi-${inst.id}`,
         title: label,
@@ -803,11 +843,13 @@ export function computeQuickIndicators(
         linewidth: lineWidth,
         style: 'line',
         overlay: false,
+        paneId,
+        paneTitle: label,
         values: bars.map((b) => cleanVal(stepRsi(st, getSourceValue(b, src), length))),
       });
       hlines.push(
-        { id: `qi-${inst.id}-ob`, price: ob, title: `OB ${ob}`, color: '#787b86', linestyle: 'dashed', overlay: false },
-        { id: `qi-${inst.id}-os`, price: os, title: `OS ${os}`, color: '#787b86', linestyle: 'dashed', overlay: false }
+        { id: `qi-${inst.id}-ob`, price: ob, title: `OB ${ob}`, color: '#787b86', linestyle: 'dashed', overlay: false, paneId },
+        { id: `qi-${inst.id}-os`, price: os, title: `OS ${os}`, color: '#787b86', linestyle: 'dashed', overlay: false, paneId }
       );
     } else if (inst.type === 'macd') {
       const fast = Math.max(2, Math.round(getNum(inst, 'fast', 12)));
@@ -824,14 +866,64 @@ export function computeQuickIndicators(
         sigVals.push(cleanVal(s));
         histVals.push(cleanVal(h));
       }
+      const paneId = `qi-${inst.id}`;
       plots.push(
-        { id: `qi-${inst.id}-hist`, title: `${label} Hist`, color: '#089981', linewidth: Math.max(1, lineWidth * 0.85), style: 'histogram', overlay: false, values: histVals },
-        { id: `qi-${inst.id}-line`, title: label, color, linewidth: lineWidth, style: 'line', overlay: false, values: macdVals },
-        { id: `qi-${inst.id}-sig`, title: 'Signal', color: signalColor, linewidth: Math.max(1, lineWidth * 0.9), style: 'line', overlay: false, values: sigVals }
+        { id: `qi-${inst.id}-hist`, title: `${label} Hist`, color: '#089981', linewidth: Math.max(1, lineWidth * 0.85), style: 'histogram', overlay: false, paneId, paneTitle: label, values: histVals },
+        { id: `qi-${inst.id}-line`, title: label, color, linewidth: lineWidth, style: 'line', overlay: false, paneId, paneTitle: label, values: macdVals },
+        { id: `qi-${inst.id}-sig`, title: 'Signal', color: signalColor, linewidth: Math.max(1, lineWidth * 0.9), style: 'line', overlay: false, paneId, paneTitle: label, values: sigVals }
       );
-      hlines.push({ id: `qi-${inst.id}-zero`, price: 0, title: '0', color: '#787b86', linestyle: 'dotted', overlay: false });
+      hlines.push({ id: `qi-${inst.id}-zero`, price: 0, title: '0', color: '#787b86', linestyle: 'dotted', overlay: false, paneId });
 
     // ---- 1. Smart Money Concepts (BOS / CHoCH + Swing/Internal Structure) ----
+    } else if (inst.type === 'volume') {
+      const maType = String(inst.params.maType ?? 'sma');
+      const maLen = Math.max(1, Math.round(getNum(inst, 'maLength', 20)));
+      const volBearColor = getStr(inst, 'bearColor', '#e53945');
+      const maColor = getStr(inst, 'maColor', '#2962ff');
+      const volValues: Array<number | null> = [];
+      const volColors: string[] = [];
+      const maValues: Array<number | null> = [];
+      const smaSt = { values: [] as number[] };
+      const emaSt = newEmaState();
+
+      for (const b of bars) {
+        const v = Number.isFinite(b.volume) ? Math.max(0, b.volume) : 0;
+        volValues.push(v);
+        volColors.push(hexToRgba(b.close >= b.open ? color : volBearColor, 0.72));
+        if (maType === 'sma') {
+          maValues.push(cleanVal(stepSma(smaSt, v, maLen)));
+        } else if (maType === 'ema') {
+          maValues.push(cleanVal(stepEma(emaSt, v, maLen)));
+        }
+      }
+
+      const paneId = `qi-${inst.id}`;
+      plots.push({
+        id: `qi-${inst.id}-vol`,
+        title: 'Volume',
+        color,
+        linewidth: 1,
+        style: 'histogram',
+        overlay: false,
+        paneId,
+        paneTitle: label,
+        values: volValues,
+        barColors: volColors,
+      });
+
+      if (maType !== 'none') {
+        plots.push({
+          id: `qi-${inst.id}-vol-ma`,
+          title: `Vol ${maType.toUpperCase()} ${maLen}`,
+          color: maColor,
+          linewidth: lineWidth,
+          style: 'line',
+          overlay: false,
+          paneId,
+          paneTitle: label,
+          values: maValues,
+        });
+      }
     } else if (inst.type === 'smc') {
       const swingLen = Math.max(3, Math.round(getNum(inst, 'swingLen', 10)));
       const intLen = Math.max(2, Math.floor(swingLen / 2));
@@ -1381,15 +1473,16 @@ export function computeQuickIndicators(
         mfVals.push(cleanVal(mf));
       }
 
+      const paneId = `qi-${inst.id}`;
       plots.push(
-        { id: `qi-${inst.id}-mf`, title: 'Money Flow', color: '#089981', linewidth: Math.max(1, lineWidth * 0.85), style: 'histogram', overlay: false, values: mfVals },
-        { id: `qi-${inst.id}-hw`, title: 'HyperWave', color, linewidth: lineWidth, style: 'line', overlay: false, values: hwVals },
-        { id: `qi-${inst.id}-sig`, title: 'Signal', color: signalColor, linewidth: Math.max(1, lineWidth * 0.9), style: 'line', overlay: false, values: sigVals }
+        { id: `qi-${inst.id}-mf`, title: 'Money Flow', color: '#089981', linewidth: Math.max(1, lineWidth * 0.85), style: 'histogram', overlay: false, paneId, paneTitle: label, values: mfVals },
+        { id: `qi-${inst.id}-hw`, title: 'HyperWave', color, linewidth: lineWidth, style: 'line', overlay: false, paneId, paneTitle: label, values: hwVals },
+        { id: `qi-${inst.id}-sig`, title: 'Signal', color: signalColor, linewidth: Math.max(1, lineWidth * 0.9), style: 'line', overlay: false, paneId, paneTitle: label, values: sigVals }
       );
       hlines.push(
-        { id: `qi-${inst.id}-ob`, price: 50, title: 'OB 50', color: '#787b86', linestyle: 'dashed', overlay: false },
-        { id: `qi-${inst.id}-z`, price: 0, title: '0', color: '#787b86', linestyle: 'dotted', overlay: false },
-        { id: `qi-${inst.id}-os`, price: -50, title: 'OS -50', color: '#787b86', linestyle: 'dashed', overlay: false }
+        { id: `qi-${inst.id}-ob`, price: 50, title: 'OB 50', color: '#787b86', linestyle: 'dashed', overlay: false, paneId },
+        { id: `qi-${inst.id}-z`, price: 0, title: '0', color: '#787b86', linestyle: 'dotted', overlay: false, paneId },
+        { id: `qi-${inst.id}-os`, price: -50, title: 'OS -50', color: '#787b86', linestyle: 'dashed', overlay: false, paneId }
       );
 
     // ---- 10. Predictive Ranges (R2, R1, Avg, S1, S2) ----

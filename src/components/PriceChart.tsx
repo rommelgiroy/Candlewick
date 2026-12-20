@@ -145,14 +145,177 @@ type DragMode =
   | { kind: 'drawing-move'; id: string; startBar: number; startPrice: number; orig: ChartDrawing }
   | { kind: 'drawing-handle'; id: string; part: DrawingHitPart; orig: ChartDrawing }
   | { kind: 'brush'; points: Array<{ bar: number; price: number }> }
-  | { kind: 'position-sl' | 'position-tp'; posId: number; currentPrice: number };
+  | { kind: 'position-sl' | 'position-tp'; posId: number; currentPrice: number }
+  | {
+      kind: 'osc-resize';
+      paneIdx: number;
+      paneId: string;
+      prevPaneId: string | null;
+      startY: number;
+      origHeight: number;
+      origPrevHeight: number | null;
+    };
+
+interface OscPaneGroup {
+  id: string;
+  title: string;
+  plots: PlotSeries[];
+  hlines: HLineDef[];
+}
+
+interface OscPaneLayout extends OscPaneGroup {
+  top: number;
+  height: number;
+  dividerY: number;
+}
 
 const PAD_LEFT = 8;
 const PAD_RIGHT = 78;
 const PAD_TOP = 34;
 const PAD_BOTTOM = 26;
+const OSC_GAP = 14;
+const OSC_DIVIDER_HIT_HALF = 6;
+const MIN_PRICE_H = 104;
+const MIN_OSC_PANE_H = 54;
+const OSC_HEIGHTS_STORAGE_KEY = 'pinebench.oscPaneHeights.v1';
 const DEFAULT_RIGHT_OFFSET = 14;
 const FUTURE_WHITESPACE_MAX = 220;
+
+function loadSavedOscPaneHeights(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(OSC_HEIGHTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 40 && v <= 900) {
+        out[k] = Math.round(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveOscPaneHeights(heights: Record<string, number>) {
+  try {
+    window.localStorage.setItem(OSC_HEIGHTS_STORAGE_KEY, JSON.stringify(heights));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function buildOscPaneGroups(plots: PlotSeries[], hlines: HLineDef[], strategyTitle?: string): OscPaneGroup[] {
+  const map = new Map<string, OscPaneGroup>();
+  for (const pl of plots) {
+    if (pl.overlay) continue;
+    const id = pl.paneId ?? 'pine-strategy';
+    let group = map.get(id);
+    if (!group) {
+      group = {
+        id,
+        title: pl.paneTitle ?? (id === 'pine-strategy' ? (strategyTitle || 'Indicator') : pl.title),
+        plots: [],
+        hlines: [],
+      };
+      map.set(id, group);
+    }
+    group.plots.push(pl);
+  }
+  for (const hl of hlines) {
+    if (hl.overlay) continue;
+    const id = hl.paneId ?? 'pine-strategy';
+    const group = map.get(id);
+    if (group) {
+      group.hlines.push(hl);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function computeOscPaneLayouts(
+  groups: OscPaneGroup[],
+  totalHeight: number,
+  savedHeights: Record<string, number>
+): { oscPanes: OscPaneLayout[]; priceH: number; hasOsc: boolean } {
+  const availH = Math.max(120, totalHeight - PAD_TOP - PAD_BOTTOM);
+  if (groups.length === 0) {
+    return { oscPanes: [], priceH: Math.max(80, availH), hasOsc: false };
+  }
+
+  const k = groups.length;
+  const totalGaps = k * OSC_GAP;
+  const usableForPanes = Math.max(40 * k, availH - totalGaps - MIN_PRICE_H);
+  const defaultPaneH =
+    k === 1
+      ? Math.max(MIN_OSC_PANE_H, Math.min(125, Math.floor((availH - totalGaps) * 0.27)))
+      : Math.max(MIN_OSC_PANE_H, Math.min(108, Math.floor(Math.min(usableForPanes, availH * 0.52) / k)));
+
+  const minEach = Math.min(MIN_OSC_PANE_H, Math.max(36, Math.floor(usableForPanes / k)));
+  const maxTotalOsc = Math.max(minEach * k, availH - totalGaps - Math.min(MIN_PRICE_H, Math.floor(availH * 0.34)));
+
+  const heights = groups.map((g) => {
+    const saved = savedHeights[g.id];
+    const raw = typeof saved === 'number' && Number.isFinite(saved) ? saved : defaultPaneH;
+    return Math.max(minEach, Math.round(raw));
+  });
+
+  const sumH = heights.reduce((acc, v) => acc + v, 0);
+  if (sumH > maxTotalOsc) {
+    const scale = maxTotalOsc / Math.max(1, sumH);
+    for (let i = 0; i < heights.length; i++) {
+      heights[i] = Math.max(minEach, Math.floor(heights[i] * scale));
+    }
+    // Trim any rounding overflow from the tallest panes first
+    let excess = heights.reduce((acc, v) => acc + v, 0) - maxTotalOsc;
+    while (excess > 0) {
+      let tallest = -1;
+      for (let i = 0; i < heights.length; i++) {
+        if (heights[i] > minEach && (tallest === -1 || heights[i] > heights[tallest])) {
+          tallest = i;
+        }
+      }
+      if (tallest === -1) break;
+      heights[tallest] -= 1;
+      excess -= 1;
+    }
+  }
+
+  const finalOscSum = heights.reduce((acc, v) => acc + v, 0);
+  const priceH = Math.max(80, availH - finalOscSum - totalGaps);
+  let cursorTop = PAD_TOP + priceH + OSC_GAP;
+  const oscPanes: OscPaneLayout[] = groups.map((g, i) => {
+    const height = heights[i];
+    const pane: OscPaneLayout = {
+      ...g,
+      top: cursorTop,
+      height,
+      dividerY: cursorTop - OSC_GAP / 2,
+    };
+    cursorTop += height + OSC_GAP;
+    return pane;
+  });
+
+  return { oscPanes, priceH, hasOsc: true };
+}
+
+function findHoveredOscDivider(oscPanes: OscPaneLayout[], y: number): number | null {
+  for (let i = 0; i < oscPanes.length; i++) {
+    if (Math.abs(y - oscPanes[i].dividerY) <= OSC_DIVIDER_HIT_HALF) return i;
+  }
+  return null;
+}
+
+function formatOscValue(v: number): string {
+  const abs = Math.abs(v);
+  if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+  if (abs >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
+  if (abs >= 100) return v.toFixed(1);
+  return v.toFixed(2);
+}
 
 function formatCountdown(secondsLeft: number): string {
   const s = Math.max(0, Math.floor(secondsLeft));
@@ -291,6 +454,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   });
   const hoverRef = useRef<{ x: number; y: number; barFloat: number; barIdx: number; price: number; snapped: boolean } | null>(null);
   const hoveredDrawingIdRef = useRef<string | null>(null);
+  const oscPaneHeightsRef = useRef<Record<string, number>>(loadSavedOscPaneHeights());
+  const oscHoverIdxRef = useRef<number | null>(null);
   const dragRef = useRef<DragMode>({ kind: 'none' });
   const draftRef = useRef<{
     stage: 0 | 1 | 2;
@@ -344,6 +509,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     alerts,
     paneId,
     syncCrosshair,
+    strategyTitle,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
@@ -384,18 +550,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     alerts,
     paneId,
     syncCrosshair,
+    strategyTitle,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
   const getCoords = useCallback(() => {
     const { width: w, height: h } = sizeRef.current;
-    const { bars: bArr, plots: pArr } = dataRef.current;
-    const hasOsc = pArr.some((p) => !p.overlay);
-    const oscHeight = hasOsc ? Math.min(125, Math.floor((h - PAD_TOP - PAD_BOTTOM) * 0.27)) : 0;
-    const oscGap = hasOsc ? 14 : 0;
+    const { bars: bArr, plots: pArr, hlines: hArr, strategyTitle: sTitle } = dataRef.current;
+    const oscGroups = buildOscPaneGroups(pArr, hArr, sTitle);
+    const { oscPanes, priceH, hasOsc } = computeOscPaneLayouts(oscGroups, h, oscPaneHeightsRef.current);
     const plotW = Math.max(40, w - PAD_LEFT - PAD_RIGHT);
-    const priceH = Math.max(80, h - PAD_TOP - PAD_BOTTOM - oscHeight - oscGap);
-    const oscTop = PAD_TOP + priceH + oscGap;
+    const oscTop = hasOsc ? oscPanes[0].top : PAD_TOP + priceH;
+    const oscHeight = hasOsc ? oscPanes[0].height : 0;
 
     const cam = cameraRef.current;
     const start = cam.start;
@@ -476,6 +642,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       priceH,
       oscTop,
       oscHeight,
+      oscPanes,
       hasOsc,
       start,
       end,
@@ -576,8 +743,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const textMuted = dark ? '#828287' : '#52525b';
     const bull = cs.bullColor;
     const bear = cs.bearColor;
-    const volBull = hexAlpha(bull, dark ? 0.28 : 0.22);
-    const volBear = hexAlpha(bear, dark ? 0.28 : 0.22);
     const crosshairColor = dark ? 'rgba(161, 161, 170, 0.5)' : 'rgba(82, 82, 91, 0.55)';
     const badgeBg = dark ? '#262629' : '#18181b';
 
@@ -648,20 +813,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    // 3. Volume histogram
-    if (cs.showVolume && g.maxVol > 0) {
-      const volMaxH = g.priceH * 0.2;
-      const barW = Math.max(1, g.stepX * 0.72);
-      for (let i = g.iStart; i <= g.iEnd; i++) {
-        const b = bArr[i];
-        const vh = (b.volume / g.maxVol) * volMaxH;
-        const x = g.xAt(i) - barW / 2;
-        ctx.fillStyle = b.close >= b.open ? volBull : volBear;
-        ctx.fillRect(x, priceBottom - vh, barW, vh);
-      }
-    }
-
-    // 4. Candles, Hollow Candles, OHLC Bars, Heikin Ashi, Renko, Line, or Area
+    // 3. Candles, Hollow Candles, OHLC Bars, Heikin Ashi, Renko, Line, or Area
     if (cType === 'candles' || cType === 'heikin_ashi' || cType === 'renko') {
       const bodyW =
         cType === 'renko'
@@ -1398,45 +1550,87 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    // 11. Optional Oscillator Sub-Pane
-    if (g.hasOsc) {
-      ctx.strokeStyle = divider;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, g.oscTop - 7.5);
-      ctx.lineTo(g.w, g.oscTop - 7.5);
-      ctx.stroke();
+    // 11. Independent Stacked Oscillator / Volume Sub-Panes
+    const hoverBarIdx = hoverRef.current
+      ? Math.max(0, Math.min(bArr.length - 1, hoverRef.current.barIdx))
+      : Math.max(0, bArr.length - 1);
 
+    const formatOscTick = (v: number) => {
+      const abs = Math.abs(v);
+      if (abs >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
+      if (abs >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+      if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+      return abs >= 10 ? v.toFixed(0) : v.toFixed(2);
+    };
+
+    for (let pIdx = 0; pIdx < g.oscPanes.length; pIdx++) {
+      const pane = g.oscPanes[pIdx];
+      const dividerY = Math.round(pane.dividerY) + 0.5;
+      const isResizingThis = dragRef.current.kind === 'osc-resize' && dragRef.current.paneIdx === pIdx;
+      const isHoverThis = oscHoverIdxRef.current === pIdx || isResizingThis;
+
+      // Pane top divider + emerald drag handle affordance
+      ctx.save();
+      ctx.strokeStyle = isHoverThis ? '#0fa981' : divider;
+      ctx.lineWidth = isHoverThis ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(0, dividerY);
+      ctx.lineTo(g.w, dividerY);
+      ctx.stroke();
+      if (isHoverThis) {
+        const gripW = 40;
+        const gripH = 4;
+        const gripX = Math.round(PAD_LEFT + g.plotW / 2 - gripW / 2);
+        const gripY = Math.round(dividerY - gripH / 2);
+        ctx.fillStyle = '#0fa981';
+        ctx.beginPath();
+        ctx.roundRect(gripX, gripY, gripW, gripH, 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // Independent min/max scale strictly for this pane
       let oMin = Infinity;
       let oMax = -Infinity;
-      for (const pl of pArr) {
-        if (pl.overlay) continue;
+      let allNonNegative = true;
+      for (const pl of pane.plots) {
         for (let i = g.iStart; i <= g.iEnd; i++) {
           const v = pl.values[i];
           if (v !== null && v !== undefined && Number.isFinite(v)) {
             if (v < oMin) oMin = v;
             if (v > oMax) oMax = v;
+            if (v < 0) allNonNegative = false;
           }
         }
       }
-      for (const hl of hArr) {
-        if (!hl.overlay) {
-          if (hl.price < oMin) oMin = hl.price;
-          if (hl.price > oMax) oMax = hl.price;
-        }
+      for (const hl of pane.hlines) {
+        if (hl.price < oMin) oMin = hl.price;
+        if (hl.price > oMax) oMax = hl.price;
+        if (hl.price < 0) allNonNegative = false;
       }
       if (!Number.isFinite(oMin) || !Number.isFinite(oMax) || oMin === oMax) {
-        oMin = 0;
-        oMax = 100;
+        const flatVal = Number.isFinite(oMax) ? oMax : 0;
+        oMin = flatVal > 0 ? 0 : flatVal - 1;
+        oMax = flatVal > 0 ? flatVal * 1.2 : flatVal + 1;
       }
-      const oPad = (oMax - oMin) * 0.1;
-      oMin -= oPad;
-      oMax += oPad;
-      const oyAt = (v: number) => g.oscTop + ((oMax - v) / (oMax - oMin)) * g.oscHeight;
 
-      for (const hl of hArr) {
-        if (hl.overlay) continue;
+      const anchorZero = pane.hlines.length === 0 && allNonNegative && pane.plots.some((pl) => pl.style === 'histogram');
+      const rawMax = oMax;
+      const oPad = (oMax - oMin) * (anchorZero ? 0.12 : 0.1);
+      if (anchorZero) {
+        oMin = 0;
+        oMax = Math.max(1e-6, oMax + oPad);
+      } else {
+        oMin -= oPad;
+        oMax += oPad;
+      }
+      const oyAt = (v: number) => pane.top + ((oMax - v) / Math.max(1e-9, oMax - oMin)) * pane.height;
+      const clampTickY = (y: number) => Math.max(pane.top + 7, Math.min(pane.top + pane.height - 7, y));
+
+      // Reference horizontal lines for this pane
+      for (const hl of pane.hlines) {
         const y = Math.round(oyAt(hl.price)) + 0.5;
+        if (y < pane.top - 1 || y > pane.top + pane.height + 1) continue;
         ctx.save();
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = hl.color;
@@ -1450,21 +1644,41 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.font = '10px "JetBrains Mono", monospace';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(hl.price), rightEdge + 8, y);
+        ctx.fillText(String(hl.price), rightEdge + 8, clampTickY(y));
       }
 
-      for (const pl of pArr) {
-        if (pl.overlay) continue;
+      // Compact scale tick labels when no hlines already label this pane
+      if (pane.hlines.length === 0) {
+        const topVal = rawMax;
+        const midVal = (topVal + (anchorZero ? 0 : oMin)) / 2;
+        ctx.fillStyle = textMuted;
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(formatOscTick(topVal), rightEdge + 8, clampTickY(oyAt(topVal)));
+        if (Math.abs(topVal - midVal) > 1e-6 && pane.height >= 48) {
+          ctx.fillText(formatOscTick(midVal), rightEdge + 8, clampTickY(oyAt(midVal)));
+        }
+      }
+
+      // Strictly clip plot bars & lines inside this pane so nothing can ever overflow
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_LEFT, pane.top - 1, g.plotW, pane.height + 2);
+      ctx.clip();
+
+      for (const pl of pane.plots) {
         ctx.strokeStyle = pl.color;
         ctx.lineWidth = pl.linewidth;
         if (pl.style === 'histogram') {
           const zeroY = oyAt(Math.max(oMin, Math.min(oMax, 0)));
-          const barW = Math.max(1.2, g.stepX * 0.56);
+          const barW = Math.max(1.2, g.stepX * 0.64);
           for (let i = g.iStart; i <= g.iEnd; i++) {
             const v = pl.values[i];
             if (v === null || v === undefined || !Number.isFinite(v)) continue;
             const y = oyAt(v);
-            ctx.fillStyle = v >= 0 ? 'rgba(8,153,129,0.68)' : 'rgba(242,54,69,0.68)';
+            ctx.fillStyle =
+              pl.barColors?.[i] ?? (v >= 0 ? 'rgba(15,169,129,0.68)' : 'rgba(229,57,69,0.68)');
             ctx.fillRect(g.xAt(i) - barW / 2, Math.min(y, zeroY), barW, Math.max(1, Math.abs(y - zeroY)));
           }
         } else {
@@ -1488,6 +1702,38 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           ctx.stroke();
         }
       }
+      ctx.restore();
+
+      // Quiet inline legend readout at top-left of each sub-pane (unboxed, clean)
+      if (pane.height >= 40) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(PAD_LEFT, pane.top - 4, Math.max(0, g.plotW - 8), 16);
+        ctx.clip();
+        let lx = PAD_LEFT + 6;
+        const ly = pane.top + 5;
+        ctx.font = '500 10px "Inter", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = textMuted;
+        ctx.fillText(pane.title, lx, ly);
+        lx += ctx.measureText(pane.title).width + 8;
+
+        ctx.font = '10px "JetBrains Mono", monospace';
+        for (const pl of pane.plots) {
+          const val = pl.values[hoverBarIdx];
+          if (val === null || val === undefined || !Number.isFinite(val)) continue;
+          const swatchColor =
+            pl.style === 'histogram'
+              ? (pl.barColors?.[hoverBarIdx] ?? (val >= 0 ? '#0fa981' : '#e53945'))
+              : pl.color;
+          const txt = formatOscValue(val);
+          ctx.fillStyle = swatchColor;
+          ctx.fillText(txt, lx, ly);
+          lx += ctx.measureText(txt).width + 8;
+        }
+        ctx.restore();
+      }
     }
 
     // 12. X-Axis date labels (intraday-aware + future whitespace timestamps!)
@@ -1504,7 +1750,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     // 13. Crosshair + OHLC Magnet Ring + Axis Badges
     const hover = hoverRef.current;
-    if (hover && dragRef.current.kind !== 'pan' && dragRef.current.kind !== 'yaxis') {
+    if (hover && dragRef.current.kind !== 'pan' && dragRef.current.kind !== 'yaxis' && dragRef.current.kind !== 'osc-resize') {
       const cx = Math.round(g.xAt(hover.barFloat)) + 0.5;
       const inPlot = hover.x >= PAD_LEFT && hover.x <= rightEdge && hover.y >= PAD_TOP && hover.y <= g.h - PAD_BOTTOM;
       if (inPlot && cs.showCrosshair) {
@@ -1938,6 +2184,26 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const tool = dataRef.current.activeTool;
     const pt = resolvePoint(x, y, e.ctrlKey || e.metaKey);
 
+    // 0. Oscillator / Volume sub-pane vertical resize dividers
+    const hitDividerIdx = findHoveredOscDivider(g.oscPanes, y);
+    if (hitDividerIdx !== null) {
+      const targetPane = g.oscPanes[hitDividerIdx];
+      const prevPane = hitDividerIdx > 0 ? g.oscPanes[hitDividerIdx - 1] : null;
+      dragRef.current = {
+        kind: 'osc-resize',
+        paneIdx: hitDividerIdx,
+        paneId: targetPane.id,
+        prevPaneId: prevPane ? prevPane.id : null,
+        startY: y,
+        origHeight: targetPane.height,
+        origPrevHeight: prevPane ? prevPane.height : null,
+      };
+      oscHoverIdxRef.current = hitDividerIdx;
+      setCursorCss('ns-resize');
+      scheduleRender();
+      return;
+    }
+
     // 1. Price Axis drag -> smooth vertical scale!
     if (x > rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
       dragRef.current = { kind: 'yaxis', startY: y, origMin: g.minP, origMax: g.maxP };
@@ -2295,6 +2561,30 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
+    if (drag.kind === 'osc-resize') {
+      const delta = y - drag.startY;
+      if (drag.prevPaneId && drag.origPrevHeight !== null) {
+        // Split height between adjacent lower sub-panes so the main price chart stays steady
+        const totalPair = drag.origPrevHeight + drag.origHeight;
+        const minPair = Math.min(MIN_OSC_PANE_H, Math.floor(totalPair / 2));
+        const nextPrev = Math.max(minPair, Math.min(totalPair - minPair, Math.round(drag.origPrevHeight + delta)));
+        const nextCurr = totalPair - nextPrev;
+        oscPaneHeightsRef.current[drag.prevPaneId] = nextPrev;
+        oscPaneHeightsRef.current[drag.paneId] = nextCurr;
+      } else {
+        // Dragging divider 0 resizes the first sub-pane against the main price chart
+        const otherSum = g.oscPanes.reduce((acc, p) => (p.id === drag.paneId ? acc : acc + p.height), 0);
+        const totalGaps = g.oscPanes.length * OSC_GAP;
+        const maxH = Math.max(MIN_OSC_PANE_H, g.h - PAD_TOP - PAD_BOTTOM - totalGaps - MIN_PRICE_H - otherSum);
+        const nextH = Math.max(MIN_OSC_PANE_H, Math.min(maxH, Math.round(drag.origHeight - delta)));
+        oscPaneHeightsRef.current[drag.paneId] = nextH;
+      }
+      oscHoverIdxRef.current = drag.paneIdx;
+      setCursorCss('ns-resize');
+      scheduleRender();
+      return;
+    }
+
     if (drag.kind === 'yaxis') {
       const dy = y - drag.startY;
       const center = (drag.origMin + drag.origMax) / 2;
@@ -2416,7 +2706,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     // Update hover cursor context
     const rightEdge = g.w - PAD_RIGHT;
-    if (x > rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
+    const hoverDividerIdx = findHoveredOscDivider(g.oscPanes, y);
+    oscHoverIdxRef.current = hoverDividerIdx;
+    if (hoverDividerIdx !== null) {
+      hoveredDrawingIdRef.current = null;
+      posHoverKindRef.current = null;
+      setCursorCss('ns-resize');
+    } else if (x > rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
       hoveredDrawingIdRef.current = null;
       posHoverKindRef.current = null;
       setCursorCss('ns-resize');
@@ -2513,9 +2809,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         );
       }
       posDragPreviewRef.current = null;
+    } else if (drag.kind === 'osc-resize') {
+      saveOscPaneHeights(oscPaneHeightsRef.current);
     }
     dragRef.current = { kind: 'none' };
-    setCursorCss('crosshair');
+    setCursorCss(oscHoverIdxRef.current !== null ? 'ns-resize' : 'crosshair');
     scheduleRender();
   };
 
@@ -2540,6 +2838,19 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         color: '#2962ff',
         lineWidth: 2,
       });
+      scheduleRender();
+      return;
+    }
+
+    // Double-click any oscillator divider -> reset that pane (and neighbor pair) to default height
+    const dblDividerIdx = findHoveredOscDivider(g.oscPanes, y);
+    if (dblDividerIdx !== null) {
+      const targetPane = g.oscPanes[dblDividerIdx];
+      delete oscPaneHeightsRef.current[targetPane.id];
+      if (dblDividerIdx > 0) {
+        delete oscPaneHeightsRef.current[g.oscPanes[dblDividerIdx - 1].id];
+      }
+      saveOscPaneHeights(oscPaneHeightsRef.current);
       scheduleRender();
       return;
     }
@@ -3242,6 +3553,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onPointerLeave={() => {
+          oscHoverIdxRef.current = null;
           if (dragRef.current.kind === 'none') {
             hoverRef.current = null;
             hoveredDrawingIdRef.current = null;

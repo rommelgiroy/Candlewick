@@ -26,7 +26,7 @@ export function loadChartSettings(): ChartSettings {
     return {
       bullColor: typeof p.bullColor === 'string' && p.bullColor ? p.bullColor : DEFAULT_CHART_SETTINGS.bullColor,
       bearColor: typeof p.bearColor === 'string' && p.bearColor ? p.bearColor : DEFAULT_CHART_SETTINGS.bearColor,
-      showVolume: p.showVolume !== false,
+      showVolume: false,
       showGrid: p.showGrid !== false,
       showCrosshair: p.showCrosshair !== false,
       showTradeMarkers: p.showTradeMarkers !== false,
@@ -78,7 +78,6 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
   }, [onClose]);
 
   const toggleRows: Array<{ key: keyof ChartSettings; label: string; desc: string }> = [
-    { key: 'showVolume', label: 'Volume Histogram', desc: 'Display volume bars along the bottom of the chart' },
     { key: 'showGrid', label: 'Grid Lines', desc: 'Show horizontal and vertical price/time grid lines' },
     { key: 'showCrosshair', label: 'Crosshair Lines', desc: 'Show dashed crosshair lines on hover' },
     { key: 'showTradeMarkers', label: 'Strategy Trade Markers', desc: 'Show entry triangles and exit dots on candles' },

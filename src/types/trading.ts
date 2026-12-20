@@ -98,6 +98,9 @@ export interface PlotSeries {
   style: 'line' | 'linebr' | 'stepline' | 'histogram' | 'circles' | 'area';
   overlay: boolean;
   values: Array<number | null>;
+  barColors?: string[];
+  paneId?: string;
+  paneTitle?: string;
 }
 
 export type DrawingTool =
@@ -177,6 +180,7 @@ export type QuickIndicatorType =
   | 'vwap'
   | 'rsi'
   | 'macd'
+  | 'volume'
   | 'smc'
   | 'signals_overlays'
   | 'hypertrend'
@@ -219,6 +223,7 @@ export interface HLineDef {
   color: string;
   linestyle: 'solid' | 'dashed' | 'dotted';
   overlay: boolean;
+  paneId?: string;
 }
 
 export interface PlotShapeDef {
