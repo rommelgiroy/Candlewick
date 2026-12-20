@@ -36,6 +36,7 @@ import {
   renderDrawingItem,
   type DrawingHitPart,
 } from './chartDrawings';
+import { DrawingSettingsModal } from './DrawingSettingsModal';
 
 export interface QuickIndicatorChip {
   id: string;
@@ -223,6 +224,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [autoScale, setAutoScale] = useState(true);
   const [cursorCss, setCursorCss] = useState<string>('crosshair');
+  const [editingDrawing, setEditingDrawing] = useState<ChartDrawing | null>(null);
   const [textModal, setTextModal] = useState<{
     x: number;
     y: number;
@@ -2309,7 +2311,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
-    // Double-click a text drawing -> edit note inline!
+    // Double-click a text drawing -> edit note inline; other drawings -> open settings modal!
     if (dataRef.current.activeTool === 'crosshair' && !dataRef.current.hideDrawings) {
       const hit = hitTestDrawings(
         dataRef.current.drawings,
@@ -2325,15 +2327,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       );
       if (hit) {
         const d = dataRef.current.drawings.find((item) => item.id === hit.id);
-        if (d && d.type === 'text' && !d.locked) {
-          setTextModal({
-            x: Math.min(g.w - 220, Math.max(12, x)),
-            y: Math.min(g.h - 90, Math.max(40, y)),
-            bar: d.bar1,
-            price: d.price1,
-            value: d.text ?? '',
-            editingId: d.id,
-          });
+        if (d && !d.locked) {
+          if (d.type === 'text') {
+            setTextModal({
+              x: Math.min(g.w - 220, Math.max(12, x)),
+              y: Math.min(g.h - 90, Math.max(40, y)),
+              bar: d.bar1,
+              price: d.price1,
+              value: d.text ?? '',
+              editingId: d.id,
+            });
+          } else {
+            setSelectedId(d.id);
+            setEditingDrawing(d);
+          }
         }
       }
     }
@@ -2676,6 +2683,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <Copy className="w-3.5 h-3.5" />
           </button>
 
+          {/* Settings */}
+          <button
+            type="button"
+            onClick={() => setEditingDrawing(selectedDrawing)}
+            title="Drawing settings"
+            className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
+
           {/* Delete */}
           <button
             type="button"
@@ -2757,6 +2774,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             Add
           </button>
         </div>
+      )}
+
+      {/* Advanced Drawing Settings Modal */}
+      {editingDrawing && (
+        <DrawingSettingsModal
+          drawing={editingDrawing}
+          onUpdate={(updated) => {
+            onUpdateDrawing?.(updated);
+            setEditingDrawing(updated);
+          }}
+          onDelete={(id) => {
+            onDeleteDrawing?.(id);
+            setSelectedId(null);
+            setEditingDrawing(null);
+          }}
+          onClose={() => setEditingDrawing(null)}
+          formatPrice={formatPrice}
+        />
       )}
 
       {/* Active Drawing Prompt */}

@@ -128,6 +128,12 @@ export type DrawingTool =
   | 'text'
   | 'pricelabel';
 
+export interface FibLevelDef {
+  level: number;
+  color?: string;
+  enabled: boolean;
+}
+
 export interface ChartDrawing {
   id: string;
   type: Exclude<DrawingTool, 'crosshair' | 'measure'>;
@@ -144,7 +150,22 @@ export interface ChartDrawing {
   lineStyle?: 'solid' | 'dashed' | 'dotted';
   fillOpacity?: number;
   extendRight?: boolean;
+  extendLeft?: boolean;
   locked?: boolean;
+  // Fib Retracement & Extension Settings
+  fibLevels?: FibLevelDef[];
+  showPrices?: boolean;
+  showLevels?: boolean;
+  reverse?: boolean;
+  backgroundFill?: boolean;
+  // Position Tool Settings (Long / Short)
+  accountSize?: number;
+  riskPct?: number;
+  // Generic Stats & Display Options
+  showStats?: boolean;
+  fontSize?: number;
+  textColor?: string;
+  backgroundColor?: string;
 }
 
 export type QuickIndicatorType =

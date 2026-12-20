@@ -1,4 +1,4 @@
-import type { ChartDrawing } from '../types/trading';
+import type { ChartDrawing, FibLevelDef } from '../types/trading';
 
 export const DRAWING_COLORS = [
   '#2962ff',
@@ -13,6 +13,34 @@ export const DRAWING_COLORS = [
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618];
 export const FIB_EXT_LEVELS = [0, 0.382, 0.618, 1, 1.272, 1.618, 2.0, 2.618];
+
+export const DEFAULT_FIB_LEVELS: FibLevelDef[] = [
+  { level: 0, color: '#787b86', enabled: true },
+  { level: 0.236, color: '#f23645', enabled: true },
+  { level: 0.382, color: '#ff9800', enabled: true },
+  { level: 0.5, color: '#2962ff', enabled: true },
+  { level: 0.618, color: '#089981', enabled: true },
+  { level: 0.786, color: '#26a69a', enabled: true },
+  { level: 1, color: '#787b86', enabled: true },
+  { level: 1.272, color: '#9c27b0', enabled: false },
+  { level: 1.618, color: '#2962ff', enabled: true },
+  { level: 2.618, color: '#e91e63', enabled: false },
+  { level: 3.618, color: '#00bcd4', enabled: false },
+  { level: 4.236, color: '#787b86', enabled: false },
+];
+
+export const DEFAULT_FIB_EXT_LEVELS: FibLevelDef[] = [
+  { level: 0, color: '#787b86', enabled: true },
+  { level: 0.382, color: '#ff9800', enabled: true },
+  { level: 0.618, color: '#2962ff', enabled: true },
+  { level: 1, color: '#089981', enabled: true },
+  { level: 1.272, color: '#9c27b0', enabled: false },
+  { level: 1.618, color: '#ff9800', enabled: true },
+  { level: 2.0, color: '#26a69a', enabled: true },
+  { level: 2.618, color: '#e91e63', enabled: true },
+  { level: 3.618, color: '#00bcd4', enabled: false },
+  { level: 4.236, color: '#787b86', enabled: false },
+];
 
 export type DrawingHitPart = 'p1' | 'p2' | 'p3' | 'body';
 
@@ -234,7 +262,7 @@ export function hitTestDrawings(
     } else if (d.type === 'crossline') {
       if (Math.abs(py - y1) <= 7 || Math.abs(px - x1) <= 7) return { id: d.id, part: 'body' };
     } else if (d.type === 'trendline' || d.type === 'arrow') {
-      const mode = d.extendRight ? 'ray' : 'segment';
+      const mode = (d.extendRight && d.extendLeft) ? 'both' : d.extendRight ? 'ray' : d.extendLeft ? 'both' : 'segment';
       if (distToLine(px, py, x1, y1, x2, y2, mode) <= 8) return { id: d.id, part: 'body' };
     } else if (d.type === 'ray') {
       if (distToLine(px, py, x1, y1, x2, y2, 'ray') <= 8) return { id: d.id, part: 'body' };
@@ -309,10 +337,10 @@ export function hitTestDrawings(
         return { id: d.id, part: 'body' };
       }
     } else if (d.type === 'fib' || d.type === 'fibext') {
-      const minX = Math.min(x1, x2);
-      const maxX = Math.max(x1, x2, minX + 70);
-      const minY = Math.min(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y1);
-      const maxY = Math.max(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y2);
+      const minX = d.extendLeft ? padLeft : Math.min(x1, x2);
+      const maxX = d.extendRight ? rightEdge : Math.max(x1, x2, minX + 70);
+      const minY = Math.min(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y1) - 40;
+      const maxY = Math.max(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y2) + 40;
       if (px >= minX && px <= maxX && py >= minY - 6 && py <= maxY + 6) {
         return { id: d.id, part: 'body' };
       }
@@ -674,20 +702,27 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.lineTo(x3, y3);
     ctx.stroke();
   } else if (d.type === 'fib') {
-    const leftX = Math.min(x1, x2);
-    const rightX = Math.max(x1, x2, leftX + 70);
+    const rawLevels = d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : DEFAULT_FIB_LEVELS;
+    const activeLevels = rawLevels.filter((l) => l.enabled);
+    const sortedLevels = [...activeLevels].sort((a, b) => a.level - b.level);
+    const leftX = d.extendLeft ? padLeft : Math.min(x1, x2);
+    const rightX = d.extendRight ? rightEdge : Math.max(x1, x2, leftX + 70);
     const diff = d.price2 - d.price1;
-    const bandPairs: Array<[number, number, string]> = [
-      [0.236, 0.382, 'rgba(242,54,69,0.06)'],
-      [0.382, 0.5, 'rgba(255,152,0,0.07)'],
-      [0.5, 0.618, 'rgba(8,153,129,0.09)'],
-      [0.618, 0.786, 'rgba(41,98,255,0.09)'],
-    ];
-    for (const [a, b, col] of bandPairs) {
-      const ya = yAt(d.price2 - diff * a);
-      const yb = yAt(d.price2 - diff * b);
-      ctx.fillStyle = col;
-      ctx.fillRect(leftX, Math.min(ya, yb), rightX - leftX, Math.abs(yb - ya));
+    const fillAlpha = d.fillOpacity ?? 0.08;
+
+    // Background shading between consecutive active levels if backgroundFill !== false
+    if (d.backgroundFill !== false && fillAlpha > 0 && sortedLevels.length >= 2) {
+      for (let k = 0; k < sortedLevels.length - 1; k++) {
+        const lvlA = sortedLevels[k];
+        const lvlB = sortedLevels[k + 1];
+        const pA = d.reverse ? d.price1 + diff * lvlA.level : d.price2 - diff * lvlA.level;
+        const pB = d.reverse ? d.price1 + diff * lvlB.level : d.price2 - diff * lvlB.level;
+        const ya = yAt(pA);
+        const yb = yAt(pB);
+        const col = lvlA.color ?? d.color;
+        ctx.fillStyle = hexToRgba(col, fillAlpha);
+        ctx.fillRect(leftX, Math.min(ya, yb), Math.max(1, rightX - leftX), Math.max(1, Math.abs(yb - ya)));
+      }
     }
 
     ctx.save();
@@ -700,24 +735,34 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.stroke();
     ctx.restore();
 
-    for (const lvl of FIB_LEVELS) {
-      const p = d.price2 - diff * lvl;
+    const showPrices = d.showPrices !== false;
+    const showLevels = d.showLevels !== false;
+
+    for (const lvl of activeLevels) {
+      const p = d.reverse ? d.price1 + diff * lvl.level : d.price2 - diff * lvl.level;
       const y = Math.round(yAt(p)) + 0.5;
       if (y < padTop - 20 || y > priceBottom + 20) continue;
-      const isGolden = lvl === 0.618 || lvl === 0.5 || lvl === 0.382;
-      ctx.strokeStyle =
-        lvl === 0.618 ? '#089981' : lvl === 0.5 ? d.color : lvl === 0 || lvl === 1 ? '#787b86' : 'rgba(120,123,134,0.55)';
-      ctx.lineWidth = isGolden ? 1.4 : 1;
+      const col = lvl.color ?? d.color;
+      const isGolden = Math.abs(lvl.level - 0.618) < 0.001 || Math.abs(lvl.level - 0.5) < 0.001 || Math.abs(lvl.level - 0.382) < 0.001;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = isGolden ? Math.max(1.4, lineWidth) : lineWidth;
+      ctx.setLineDash(dash);
       ctx.beginPath();
       ctx.moveTo(leftX, y);
       ctx.lineTo(rightX, y);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
-      ctx.font = isGolden ? 'bold 10px "JetBrains Mono", monospace' : '10px "JetBrains Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`${lvl.toFixed(3)} (${formatPrice(p)})`, leftX + 4, y - 2);
+      const lblParts: string[] = [];
+      if (showLevels) lblParts.push(lvl.level.toString());
+      if (showPrices) lblParts.push(`(${formatPrice(p)})`);
+      if (lblParts.length > 0) {
+        ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
+        ctx.font = isGolden ? 'bold 10px "JetBrains Mono", monospace' : '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lblParts.join(' '), leftX + 4, y - 2);
+      }
     }
   } else if (d.type === 'fibext') {
     const b3 = typeof d.bar3 === 'number' ? d.bar3 : d.bar2;
@@ -725,8 +770,12 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const x3 = xAt(b3);
     const y3 = yAt(p3);
     const impulse = d.price2 - d.price1;
-    const leftX = Math.min(x2, x3);
-    const rightX = Math.max(x2, x3, leftX + 110);
+    const leftX = d.extendLeft ? padLeft : Math.min(x2, x3);
+    const rightX = d.extendRight ? rightEdge : Math.max(x2, x3, leftX + 110);
+    const rawLevels = d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : DEFAULT_FIB_EXT_LEVELS;
+    const activeLevels = rawLevels.filter((l) => l.enabled);
+    const sortedLevels = [...activeLevels].sort((a, b) => a.level - b.level);
+    const fillAlpha = d.fillOpacity ?? 0.07;
 
     // Trend A->B->C guide
     ctx.strokeStyle = isDark ? 'rgba(209,212,220,0.45)' : 'rgba(19,23,34,0.35)';
@@ -739,23 +788,48 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    for (const lvl of FIB_EXT_LEVELS) {
-      const p = p3 + impulse * lvl;
+    if (d.backgroundFill !== false && fillAlpha > 0 && sortedLevels.length >= 2) {
+      for (let k = 0; k < sortedLevels.length - 1; k++) {
+        const lvlA = sortedLevels[k];
+        const lvlB = sortedLevels[k + 1];
+        const pA = d.reverse ? p3 - impulse * lvlA.level : p3 + impulse * lvlA.level;
+        const pB = d.reverse ? p3 - impulse * lvlB.level : p3 + impulse * lvlB.level;
+        const ya = yAt(pA);
+        const yb = yAt(pB);
+        const col = lvlA.color ?? d.color;
+        ctx.fillStyle = hexToRgba(col, fillAlpha);
+        ctx.fillRect(leftX, Math.min(ya, yb), Math.max(1, rightX - leftX), Math.max(1, Math.abs(yb - ya)));
+      }
+    }
+
+    const showPrices = d.showPrices !== false;
+    const showLevels = d.showLevels !== false;
+
+    for (const lvl of activeLevels) {
+      const p = d.reverse ? p3 - impulse * lvl.level : p3 + impulse * lvl.level;
       const y = Math.round(yAt(p)) + 0.5;
       if (y < padTop - 20 || y > priceBottom + 20) continue;
-      const key = lvl === 1 || lvl === 1.618 || lvl === 0.618;
-      ctx.strokeStyle = lvl === 1.618 ? '#ff9800' : lvl === 1 ? '#089981' : d.color;
-      ctx.lineWidth = key ? 1.5 : 1;
+      const key = Math.abs(lvl.level - 1) < 0.001 || Math.abs(lvl.level - 1.618) < 0.001 || Math.abs(lvl.level - 0.618) < 0.001;
+      const col = lvl.color ?? d.color;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = key ? Math.max(1.4, lineWidth) : lineWidth;
+      ctx.setLineDash(dash);
       ctx.beginPath();
       ctx.moveTo(leftX, y);
       ctx.lineTo(rightX, y);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
-      ctx.font = key ? 'bold 10px "JetBrains Mono", monospace' : '10px "JetBrains Mono", monospace';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'bottom';
-      ctx.fillText(`Ext ${lvl.toFixed(3)} (${formatPrice(p)})`, leftX + 4, y - 2);
+      const lblParts: string[] = [];
+      if (showLevels) lblParts.push(`Ext ${lvl.level.toString()}`);
+      if (showPrices) lblParts.push(`(${formatPrice(p)})`);
+      if (lblParts.length > 0) {
+        ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
+        ctx.font = key ? 'bold 10px "JetBrains Mono", monospace' : '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(lblParts.join(' '), leftX + 4, y - 2);
+      }
     }
   } else if (d.type === 'longpos' || d.type === 'shortpos') {
     const isLong = d.type === 'longpos';
@@ -799,26 +873,32 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const tgtPct = entry > 0 ? (reward / entry) * 100 : 0;
     const stpPct = entry > 0 ? (risk / entry) * 100 : 0;
 
+    const accountSize = d.accountSize ?? 10000;
+    const riskPct = d.riskPct ?? 1;
+    const riskUsd = (accountSize * riskPct) / 100;
+    const qty = entry > 0 ? riskUsd / (entry * (stpPct / 100)) : 0;
+    const targetUsd = riskUsd * rr;
+
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const midX = (leftX + rightX) / 2;
 
-    const tpTxt = `TP ${formatPrice(target)} (+${tgtPct.toFixed(2)}%)`;
+    const tpTxt = `TP ${formatPrice(target)} (+${tgtPct.toFixed(2)}% | +$${targetUsd.toFixed(1)})`;
     const tpW = Math.min(rightX - leftX, ctx.measureText(tpTxt).width + 10);
     ctx.fillStyle = '#089981';
     ctx.fillRect(midX - tpW / 2, yTarget + (isLong ? -18 : 2), tpW, 16);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(tpTxt, midX, yTarget + (isLong ? -10 : 10));
 
-    const slTxt = `SL ${formatPrice(stop)} (-${stpPct.toFixed(2)}%)`;
+    const slTxt = `SL ${formatPrice(stop)} (-${stpPct.toFixed(2)}% | -$${riskUsd.toFixed(1)})`;
     const slW = Math.min(rightX - leftX, ctx.measureText(slTxt).width + 10);
     ctx.fillStyle = '#f23645';
     ctx.fillRect(midX - slW / 2, yStop + (isLong ? 2 : -18), slW, 16);
     ctx.fillStyle = '#ffffff';
     ctx.fillText(slTxt, midX, yStop + (isLong ? 10 : -10));
 
-    const rrTxt = `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)}`;
+    const rrTxt = `${isLong ? 'LONG' : 'SHORT'} · R:R ${rr.toFixed(2)}${qty > 0 ? ` · Qty ${qty < 1 ? qty.toFixed(4) : qty.toFixed(2)}` : ''}`;
     const rrW = ctx.measureText(rrTxt).width + 14;
     ctx.fillStyle = isDark ? 'rgba(19,23,34,0.94)' : 'rgba(255,255,255,0.95)';
     ctx.strokeStyle = isDark ? '#363c4e' : '#cbd5e1';

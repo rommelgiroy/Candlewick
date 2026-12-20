@@ -1,0 +1,702 @@
+import React, { useEffect, useState } from 'react';
+import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import type { ChartDrawing, FibLevelDef } from '../types/trading';
+import {
+  DEFAULT_FIB_EXT_LEVELS,
+  DEFAULT_FIB_LEVELS,
+  DRAWING_COLORS,
+  getStopPrice,
+} from './chartDrawings';
+
+interface DrawingSettingsModalProps {
+  drawing: ChartDrawing;
+  onUpdate: (updated: ChartDrawing) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+  formatPrice?: (p: number) => string;
+}
+
+const DRAWING_TITLES: Record<string, string> = {
+  trendline: 'Trend Line',
+  ray: 'Ray',
+  extline: 'Extended Line',
+  hline: 'Horizontal Line',
+  hray: 'Horizontal Ray',
+  vline: 'Vertical Line',
+  crossline: 'Cross Line',
+  channel: 'Parallel Channel',
+  fib: 'Fib Retracement',
+  fibext: 'Trend-Based Fib Extension',
+  pitchfork: 'Pitchfork',
+  longpos: 'Long Position',
+  shortpos: 'Short Position',
+  pricerange: 'Price Range',
+  daterange: 'Date Range',
+  rect: 'Rectangle',
+  ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  path: 'Path',
+  brush: 'Brush',
+  highlighter: 'Highlighter',
+  arrow: 'Arrow',
+  text: 'Text',
+  pricelabel: 'Price Label',
+};
+
+export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
+  drawing,
+  onUpdate,
+  onDelete,
+  onClose,
+  formatPrice = (p: number) => (Number.isFinite(p) ? p.toFixed(2) : '—'),
+}) => {
+  const [activeTab, setActiveTab] = useState<'style' | 'coords' | 'inputs'>('style');
+
+  useEffect(() => {
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [onClose]);
+
+  const title = DRAWING_TITLES[drawing.type] ?? 'Drawing';
+  const isFib = drawing.type === 'fib' || drawing.type === 'fibext';
+  const isPosition = drawing.type === 'longpos' || drawing.type === 'shortpos';
+
+  const fibLevels: FibLevelDef[] =
+    drawing.fibLevels && drawing.fibLevels.length > 0
+      ? drawing.fibLevels
+      : drawing.type === 'fibext'
+      ? DEFAULT_FIB_EXT_LEVELS
+      : DEFAULT_FIB_LEVELS;
+
+  const handleFibLevelChange = (index: number, patch: Partial<FibLevelDef>) => {
+    const next = fibLevels.map((lvl, idx) => (idx === index ? { ...lvl, ...patch } : lvl));
+    onUpdate({ ...drawing, fibLevels: next });
+  };
+
+  const handleAddFibLevel = () => {
+    const next = [...fibLevels, { level: 0.886, color: '#2962ff', enabled: true }];
+    onUpdate({ ...drawing, fibLevels: next });
+  };
+
+  const handleRemoveFibLevel = (index: number) => {
+    const next = fibLevels.filter((_, idx) => idx !== index);
+    onUpdate({ ...drawing, fibLevels: next });
+  };
+
+  // Position calculations
+  const entry = drawing.price1;
+  const target = drawing.price2;
+  const stop = getStopPrice(drawing);
+  const reward = Math.abs(target - entry);
+  const risk = Math.max(1e-9, Math.abs(entry - stop));
+  const rr = reward / risk;
+  const tgtPct = entry > 0 ? (reward / entry) * 100 : 0;
+  const stpPct = entry > 0 ? (risk / entry) * 100 : 0;
+  const accountSize = drawing.accountSize ?? 10000;
+  const riskPct = drawing.riskPct ?? 1;
+  const riskUsd = (accountSize * riskPct) / 100;
+  const qty = entry > 0 ? riskUsd / (entry * (stpPct / 100)) : 0;
+  const targetUsd = riskUsd * rr;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-2xl overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+          <div className="flex items-center gap-2">
+            <span
+              className="w-3 h-3 rounded-full shrink-0"
+              style={{ backgroundColor: drawing.color }}
+            />
+            <h2 className="text-sm font-semibold text-[#131722] dark:text-white">
+              {title} Settings
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex items-center gap-1 px-4 pt-2 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('style')}
+            className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'style'
+                ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+            }`}
+          >
+            Style
+          </button>
+          {isPosition && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('inputs')}
+              className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'inputs'
+                  ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                  : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+              }`}
+            >
+              Risk & Position
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab('coords')}
+            className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'coords'
+                ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+            }`}
+          >
+            Coordinates
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="px-4 py-3.5 max-h-[60vh] overflow-y-auto space-y-4">
+          {activeTab === 'style' && (
+            <div className="space-y-4">
+              {/* Base Color & Line Width */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">
+                    Base Color
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {DRAWING_COLORS.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() => onUpdate({ ...drawing, color: col })}
+                        title={col}
+                        className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                          drawing.color === col
+                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110'
+                            : 'hover:scale-110'
+                        }`}
+                        style={{ backgroundColor: col }}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={drawing.color}
+                      onChange={(e) => onUpdate({ ...drawing, color: e.target.value })}
+                      aria-label="Custom color"
+                      className="w-5 h-5 p-0 border-0 rounded bg-transparent cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Line width and style */}
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-[#787b86]">Line Width & Style</span>
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#363a45]">
+                      {[1, 2, 3, 4].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => onUpdate({ ...drawing, lineWidth: w })}
+                          className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer ${
+                            (drawing.lineWidth ?? 2) === w
+                              ? 'bg-[#2962ff] text-white'
+                              : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                          }`}
+                        >
+                          {w}px
+                        </button>
+                      ))}
+                    </div>
+                    <select
+                      value={drawing.lineStyle ?? 'solid'}
+                      onChange={(e) =>
+                        onUpdate({
+                          ...drawing,
+                          lineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
+                        })
+                      }
+                      className="px-2 py-1 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+                    >
+                      <option value="solid">Solid (—)</option>
+                      <option value="dashed">Dashed (- -)</option>
+                      <option value="dotted">Dotted (···)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Fibonacci Levels Configuration Table */}
+              {isFib && (
+                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                        Fibonacci Levels
+                      </div>
+                      <div className="text-[10px] text-[#787b86]">
+                        Toggle levels, edit ratios, and customize individual colors
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddFibLevel}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#2962ff]/10 rounded cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Level</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                    {fibLevels.map((lvl, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between gap-2 p-1 rounded bg-[#f8fafd] dark:bg-[#131722]/60 border border-[#e0e3eb]/60 dark:border-[#2a2e39]/60 text-xs"
+                      >
+                        <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={lvl.enabled}
+                            onChange={(e) =>
+                              handleFibLevelChange(idx, { enabled: e.target.checked })
+                            }
+                            className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0 cursor-pointer"
+                          />
+                          <input
+                            type="number"
+                            step="any"
+                            value={lvl.level}
+                            onChange={(e) => {
+                              const parsed = parseFloat(e.target.value);
+                              if (Number.isFinite(parsed)) {
+                                handleFibLevelChange(idx, { level: parsed });
+                              }
+                            }}
+                            className="w-16 px-1.5 py-0.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-white"
+                          />
+                        </label>
+
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={lvl.color ?? drawing.color}
+                            onChange={(e) =>
+                              handleFibLevelChange(idx, { color: e.target.value })
+                            }
+                            title="Level Color"
+                            className="w-5 h-5 p-0 border-0 rounded bg-transparent cursor-pointer"
+                          />
+                          {fibLevels.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFibLevel(idx)}
+                              title="Delete Level"
+                              className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Fib Display Toggles */}
+                  <div className="pt-2 grid grid-cols-2 gap-2 text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.reverse ?? false}
+                        onChange={(e) => onUpdate({ ...drawing, reverse: e.target.checked })}
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Reverse Levels</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.backgroundFill !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, backgroundFill: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Background Shading</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.extendRight ?? false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, extendRight: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Extend Lines Right</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.extendLeft ?? false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, extendLeft: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Extend Lines Left</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showPrices !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showPrices: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Show Prices</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showLevels !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showLevels: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Show Level Values</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Trendline / Ray / Arrow Extensions & Stats */}
+              {(drawing.type === 'trendline' ||
+                drawing.type === 'arrow' ||
+                drawing.type === 'channel') && (
+                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                    Line Extensions & Stats
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.extendRight ?? false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, extendRight: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Extend Line Right</span>
+                    </label>
+                    {drawing.type === 'trendline' && (
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={drawing.extendLeft ?? false}
+                          onChange={(e) =>
+                            onUpdate({ ...drawing, extendLeft: e.target.checked })
+                          }
+                          className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        />
+                        <span>Extend Line Left</span>
+                      </label>
+                    )}
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showStats !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showStats: e.target.checked })
+                        }
+                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Show Range / Delta Stats</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Fill Opacity for shapes */}
+              {(drawing.type === 'rect' ||
+                drawing.type === 'ellipse' ||
+                drawing.type === 'triangle' ||
+                drawing.type === 'channel' ||
+                drawing.type === 'fib' ||
+                drawing.type === 'fibext') && (
+                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[#787b86]">Fill Opacity</span>
+                    <span className="font-mono">
+                      {Math.round((drawing.fillOpacity ?? 0.14) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round((drawing.fillOpacity ?? 0.14) * 100)}
+                    onChange={(e) =>
+                      onUpdate({
+                        ...drawing,
+                        fillOpacity: Math.max(0, Math.min(1, parseInt(e.target.value) / 100)),
+                      })
+                    }
+                    className="w-full accent-[#2962ff] cursor-pointer"
+                  />
+                </div>
+              )}
+
+              {/* Text Note */}
+              {drawing.type === 'text' && (
+                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
+                  <label className="block text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">
+                    Note Content
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={drawing.text ?? ''}
+                    onChange={(e) => onUpdate({ ...drawing, text: e.target.value })}
+                    className="w-full px-2.5 py-1.5 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    placeholder="Enter chart note..."
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'inputs' && isPosition && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <label className="space-y-1">
+                  <span className="text-[#787b86]">Account Size ($)</span>
+                  <input
+                    type="number"
+                    min="1"
+                    step="100"
+                    value={accountSize}
+                    onChange={(e) =>
+                      onUpdate({ ...drawing, accountSize: parseFloat(e.target.value) || 10000 })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[#787b86]">Risk (%)</span>
+                  <input
+                    type="number"
+                    min="0.1"
+                    max="100"
+                    step="0.1"
+                    value={riskPct}
+                    onChange={(e) =>
+                      onUpdate({ ...drawing, riskPct: parseFloat(e.target.value) || 1 })
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                  />
+                </label>
+              </div>
+
+              {/* Live Position Metrics Card */}
+              <div className="p-3 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#131722] space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                  Calculated Risk / Reward Summary
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                  <div>
+                    <span className="text-[#787b86]">R:R Ratio:</span>{' '}
+                    <span className="font-bold text-[#2962ff] dark:text-[#5b8cff]">
+                      {rr.toFixed(2)}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[#787b86]">Risk ($):</span>{' '}
+                    <span className="text-[#f23645]">-${riskUsd.toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#787b86]">Target Profit:</span>{' '}
+                    <span className="text-[#089981]">+${targetUsd.toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-[#787b86]">Position Size:</span>{' '}
+                    <span className="font-semibold text-[#131722] dark:text-white">
+                      {qty < 1 ? qty.toFixed(4) : qty.toFixed(2)} units
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'coords' && (
+            <div className="space-y-3 text-xs">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                Exact Anchor Coordinates
+              </div>
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[#787b86]">Point 1 Price</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={drawing.price1}
+                      onChange={(e) =>
+                        onUpdate({ ...drawing, price1: parseFloat(e.target.value) || 0 })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#787b86]">Point 1 Bar</span>
+                    <input
+                      type="number"
+                      value={Math.round(drawing.bar1)}
+                      onChange={(e) =>
+                        onUpdate({ ...drawing, bar1: parseInt(e.target.value) || 0 })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[#787b86]">Point 2 Price</span>
+                    <input
+                      type="number"
+                      step="any"
+                      value={drawing.price2}
+                      onChange={(e) =>
+                        onUpdate({ ...drawing, price2: parseFloat(e.target.value) || 0 })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[#787b86]">Point 2 Bar</span>
+                    <input
+                      type="number"
+                      value={Math.round(drawing.bar2)}
+                      onChange={(e) =>
+                        onUpdate({ ...drawing, bar2: parseInt(e.target.value) || 0 })
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    />
+                  </label>
+                </div>
+
+                {(typeof drawing.price3 === 'number' || isPosition) && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-[#787b86]">
+                        {isPosition ? 'Stop Loss Price' : 'Point 3 Price'}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={isPosition ? stop : drawing.price3 ?? 0}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, price3: parseFloat(e.target.value) || 0 })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      />
+                    </label>
+                    {typeof drawing.bar3 === 'number' && (
+                      <label className="space-y-1">
+                        <span className="text-[#787b86]">Point 3 Bar</span>
+                        <input
+                          type="number"
+                          value={Math.round(drawing.bar3)}
+                          onChange={(e) =>
+                            onUpdate({ ...drawing, bar3: parseInt(e.target.value) || 0 })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (isFib) {
+                  onUpdate({
+                    ...drawing,
+                    fibLevels:
+                      drawing.type === 'fibext' ? DEFAULT_FIB_EXT_LEVELS : DEFAULT_FIB_LEVELS,
+                    reverse: false,
+                    extendRight: false,
+                    extendLeft: false,
+                    showPrices: true,
+                    showLevels: true,
+                    backgroundFill: true,
+                  });
+                } else {
+                  onUpdate({
+                    ...drawing,
+                    lineWidth: 2,
+                    lineStyle: 'solid',
+                    fillOpacity: 0.14,
+                    extendRight: false,
+                    extendLeft: false,
+                  });
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onDelete(drawing.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#f23645] hover:bg-[#f23645]/10 rounded cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded cursor-pointer"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
