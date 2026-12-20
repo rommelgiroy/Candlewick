@@ -31,9 +31,9 @@ import {
   Settings,
   Undo2,
   Redo2,
-  CandlestickChart,
-  LineChart,
   Layers,
+  Layers3,
+  Bell,
   Activity,
   TrendingUp,
 } from 'lucide-react';
@@ -114,6 +114,33 @@ import { PairWorkspace } from './components/PairWorkspace';
 import { LivePaperTicket } from './components/LivePaperTicket';
 import { LivePaperDock } from './components/LivePaperDock';
 import { SymbolSearchModal, getSymbolBadgeStyle } from './components/SymbolSearchModal';
+import { ChartTypePicker } from './components/ChartTypePicker';
+import { GridLayoutPicker } from './components/GridLayoutPicker';
+import { SplitChartPane } from './components/SplitChartPane';
+import { ObjectTreePanel } from './components/ObjectTreePanel';
+import { AlertsPanel, type AlertDraftPrefill } from './components/AlertsPanel';
+import { DrawingSettingsModal } from './components/DrawingSettingsModal';
+import { getDisplayBars } from './utils/chartTransforms';
+import {
+  evaluateSymbolAlerts,
+  getDrawingDisplayName,
+  loadAlertLogs,
+  loadAlerts,
+  maybeSendBrowserNotification,
+  playAlertChime,
+  saveAlertLogs,
+  saveAlerts,
+} from './utils/alertEngine';
+import type {
+  AlertLogEntry,
+  AlertRule,
+  ChartPaneConfig,
+  ChartType,
+  GridLayoutMode,
+  GridSyncOptions,
+  RenkoBrickMode,
+  RightDrawerTab,
+} from './types/trading';
 import {
   closePaperPosition,
   createDefaultPaperAccount,
@@ -193,14 +220,81 @@ function loadFavoriteTools(): DrawingTool[] {
   }
 }
 
+const GRID_STORAGE_KEY = 'pinebench.gridLayout.v1';
+
+interface SavedGridState {
+  mode: GridLayoutMode;
+  sync: GridSyncOptions;
+  panes: ChartPaneConfig[];
+}
+
+function defaultSplitPanes(symbol: string, exchange: CcxtExchangeId, baseTf: Timeframe): ChartPaneConfig[] {
+  const presets: Timeframe[] = [baseTf, '1h', '4h', '1d'];
+  // Avoid duplicating baseTf in the secondary panes
+  const uniqueTfs: Timeframe[] = [];
+  for (const tf of [baseTf, '15m', '1h', '4h', '1d'] as Timeframe[]) {
+    if (!uniqueTfs.includes(tf)) uniqueTfs.push(tf);
+    if (uniqueTfs.length === 4) break;
+  }
+  return (presets.length === 4 ? uniqueTfs : presets).map((tf, i) => ({
+    id: `pane-${i}`,
+    symbol,
+    exchange,
+    interval: tf,
+    chartType: 'candles',
+    renkoBrickMode: 'atr',
+    renkoBrickSize: 0,
+  }));
+}
+
+function loadGridState(): SavedGridState {
+  const fallback: SavedGridState = {
+    mode: '1x1',
+    sync: { crosshair: true, symbol: true, interval: false, chartType: false },
+    panes: defaultSplitPanes('BTC/USDT', 'binance', '15m'),
+  };
+  try {
+    const raw = window.localStorage.getItem(GRID_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return fallback;
+    const validModes: GridLayoutMode[] = ['1x1', '1x2', '2x1', '2x2'];
+    const mode: GridLayoutMode = validModes.includes(parsed.mode) ? parsed.mode : '1x1';
+    const sync: GridSyncOptions = {
+      crosshair: parsed.sync?.crosshair !== false,
+      symbol: parsed.sync?.symbol !== false,
+      interval: Boolean(parsed.sync?.interval),
+      chartType: Boolean(parsed.sync?.chartType),
+    };
+    const panes = Array.isArray(parsed.panes) && parsed.panes.length >= 4 ? parsed.panes : fallback.panes;
+    return { mode, sync, panes };
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [layout, setLayout] = useState<StudioLayout>('dock');
   const [dockTab, setDockTab] = useState<DockTab>('tester');
   const [dockHeight, setDockHeight] = useState<number>(290);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
-  const [showWatchlist, setShowWatchlist] = useState<boolean>(false);
-  const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
+  const [rightDrawer, setRightDrawer] = useState<RightDrawerTab>(null);
+  const showWatchlist = rightDrawer === 'watchlist';
+  const [initialGrid] = useState<SavedGridState>(() => loadGridState());
+  const [gridMode, setGridMode] = useState<GridLayoutMode>(initialGrid.mode);
+  const [gridSync, setGridSync] = useState<GridSyncOptions>(initialGrid.sync);
+  const [gridPanes, setGridPanes] = useState<ChartPaneConfig[]>(initialGrid.panes);
+  const [focusedPaneId, setFocusedPaneId] = useState<string>('pane-0');
+  const [maximizedPaneId, setMaximizedPaneId] = useState<string | null>(null);
+  const [chartType, setChartType] = useState<ChartType>(initialGrid.panes[0]?.chartType ?? 'candles');
+  const [renkoBrickMode, setRenkoBrickMode] = useState<RenkoBrickMode>(initialGrid.panes[0]?.renkoBrickMode ?? 'atr');
+  const [renkoBrickSize, setRenkoBrickSize] = useState<number>(initialGrid.panes[0]?.renkoBrickSize ?? 0);
+  const [alerts, setAlerts] = useState<AlertRule[]>(() => loadAlerts());
+  const [alertLogs, setAlertLogs] = useState<AlertLogEntry[]>(() => loadAlertLogs());
+  const [alertPrefill, setAlertPrefill] = useState<AlertDraftPrefill | null>(null);
+  const [focusedDrawingId, setFocusedDrawingId] = useState<string | null>(null);
+  const [editingTreeDrawing, setEditingTreeDrawing] = useState<ChartDrawing | null>(null);
   const [favoriteTools, setFavoriteTools] = useState<DrawingTool[]>(() => loadFavoriteTools());
   const [chartTabs, setChartTabs] = useState<ChartTab[]>(() => loadChartTabs());
   const [activeTabId, setActiveTabId] = useState<string>(() => loadChartTabs()[0].id);
@@ -1205,6 +1299,85 @@ export default function App() {
     [dataset.symbol, pushUndo]
   );
 
+  const handleReorderDrawing = useCallback(
+    (id: string, direction: 'up' | 'down') => {
+      setDrawingsMap((prev) => {
+        const cur = [...(prev[dataset.symbol] ?? [])];
+        const idx = cur.findIndex((d) => d.id === id);
+        if (idx < 0) return prev;
+        const swap = direction === 'up' ? idx + 1 : idx - 1;
+        if (swap < 0 || swap >= cur.length) return prev;
+        const tmp = cur[idx];
+        cur[idx] = cur[swap];
+        cur[swap] = tmp;
+        return { ...prev, [dataset.symbol]: cur };
+      });
+    },
+    [dataset.symbol]
+  );
+
+  const handleBulkUpdateDrawings = useCallback(
+    (mode: 'show_all' | 'hide_all' | 'lock_all' | 'unlock_all' | 'clear_unlocked') => {
+      setDrawingsMap((prev) => {
+        const cur = prev[dataset.symbol] ?? [];
+        if (cur.length === 0) return prev;
+        pushUndo(dataset.symbol, cur);
+        if (mode === 'show_all') return { ...prev, [dataset.symbol]: cur.map((d) => ({ ...d, visible: true })) };
+        if (mode === 'hide_all') return { ...prev, [dataset.symbol]: cur.map((d) => ({ ...d, visible: false })) };
+        if (mode === 'lock_all') return { ...prev, [dataset.symbol]: cur.map((d) => ({ ...d, locked: true })) };
+        if (mode === 'unlock_all') return { ...prev, [dataset.symbol]: cur.map((d) => ({ ...d, locked: false })) };
+        return { ...prev, [dataset.symbol]: cur.filter((d) => Boolean(d.locked)) };
+      });
+    },
+    [dataset.symbol, pushUndo]
+  );
+
+  const handleAddDrawingForSymbol = useCallback(
+    (sym: string, drawing: ChartDrawing) => {
+      setDrawingsMap((prev) => {
+        const cur = prev[sym] ?? [];
+        pushUndo(sym, cur);
+        return { ...prev, [sym]: [...cur, drawing] };
+      });
+    },
+    [pushUndo]
+  );
+
+  const handleUpdateDrawingForSymbol = useCallback((sym: string, updated: ChartDrawing) => {
+    setDrawingsMap((prev) => ({
+      ...prev,
+      [sym]: (prev[sym] ?? []).map((d) => (d.id === updated.id ? updated : d)),
+    }));
+  }, []);
+
+  const handleDeleteDrawingForSymbol = useCallback(
+    (sym: string, id: string) => {
+      setDrawingsMap((prev) => {
+        const cur = prev[sym] ?? [];
+        pushUndo(sym, cur);
+        return { ...prev, [sym]: cur.filter((d) => d.id !== id) };
+      });
+    },
+    [pushUndo]
+  );
+
+  const handleDuplicateDrawingForSymbol = useCallback(
+    (sym: string, src: ChartDrawing) => {
+      const shiftBar = 4;
+      const copy: ChartDrawing = {
+        ...src,
+        id: `d-${Date.now()}`,
+        locked: false,
+        bar1: src.bar1 + shiftBar,
+        bar2: src.bar2 + shiftBar,
+        bar3: src.bar3 !== undefined ? src.bar3 + shiftBar : undefined,
+        points: src.points?.map((p) => ({ bar: p.bar + shiftBar, price: p.price })),
+      };
+      handleAddDrawingForSymbol(sym, copy);
+    },
+    [handleAddDrawingForSymbol]
+  );
+
   const handleDuplicateDrawing = useCallback(
     (src: ChartDrawing) => {
       const shiftBar = 4;
@@ -1499,6 +1672,249 @@ export default function App() {
     }
   }, []);
 
+  // Persist split grid state
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        GRID_STORAGE_KEY,
+        JSON.stringify({ mode: gridMode, sync: gridSync, panes: gridPanes })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [gridMode, gridSync, gridPanes]);
+
+  // Persist alerts & alert logs
+  useEffect(() => {
+    saveAlerts(alerts);
+  }, [alerts]);
+
+  useEffect(() => {
+    saveAlertLogs(alertLogs);
+  }, [alertLogs]);
+
+  // Evaluate live alerts on every bar / live tick change
+  const alertsRef = useRef<AlertRule[]>(alerts);
+  alertsRef.current = alerts;
+  useEffect(() => {
+    if (visibleBars.length === 0 || alertsRef.current.length === 0) return;
+    const { nextAlerts, triggeredLogs, shouldPlaySound } = evaluateSymbolAlerts(
+      alertsRef.current,
+      dataset.symbol,
+      visibleBars,
+      mergedPlots,
+      symbolDrawings,
+      liveTick?.price
+    );
+    if (nextAlerts !== alertsRef.current) {
+      setAlerts(nextAlerts);
+    }
+    if (triggeredLogs.length > 0) {
+      setAlertLogs((prev) => [...triggeredLogs, ...prev].slice(0, 200));
+      if (shouldPlaySound) playAlertChime();
+      const first = triggeredLogs[0];
+      showToast('info', `Alert: ${first.message}`);
+      maybeSendBrowserNotification(`PineBench Alert · ${first.symbol}`, first.message);
+    }
+  }, [dataset.symbol, visibleBars, mergedPlots, symbolDrawings, liveTick?.seq, liveTick?.price, showToast]);
+
+  // Derived transformed bars for primary chart (Heikin Ashi / Renko / standard)
+  const primaryTransformed = useMemo(
+    () => getDisplayBars(visibleBars, chartType, renkoBrickMode, renkoBrickSize),
+    [visibleBars, chartType, renkoBrickMode, renkoBrickSize]
+  );
+
+  const primaryRenkoLabel =
+    chartType === 'renko'
+      ? renkoBrickMode === 'atr'
+        ? `ATR ${primaryTransformed.effectiveBrickSize ?? ''}`
+        : `${primaryTransformed.effectiveBrickSize ?? ''}`
+      : undefined;
+
+  const focusedPane = gridPanes.find((p) => p.id === focusedPaneId) ?? gridPanes[0];
+  const activeChartType: ChartType = gridMode === '1x1' || focusedPaneId === 'pane-0' ? chartType : focusedPane.chartType;
+  const activeRenkoMode: RenkoBrickMode = gridMode === '1x1' || focusedPaneId === 'pane-0' ? renkoBrickMode : focusedPane.renkoBrickMode;
+  const activeRenkoSize: number = gridMode === '1x1' || focusedPaneId === 'pane-0' ? renkoBrickSize : focusedPane.renkoBrickSize;
+
+  const handleChangeChartType = (next: ChartType) => {
+    if (gridSync.chartType || gridMode === '1x1' || focusedPaneId === 'pane-0') {
+      setChartType(next);
+    }
+    setGridPanes((prev) =>
+      prev.map((p) =>
+        gridSync.chartType || p.id === focusedPaneId ? { ...p, chartType: next } : p
+      )
+    );
+  };
+
+  const handleChangeRenko = (mode: RenkoBrickMode, size: number) => {
+    if (gridSync.chartType || gridMode === '1x1' || focusedPaneId === 'pane-0') {
+      setRenkoBrickMode(mode);
+      setRenkoBrickSize(size);
+    }
+    setGridPanes((prev) =>
+      prev.map((p) =>
+        gridSync.chartType || p.id === focusedPaneId
+          ? { ...p, renkoBrickMode: mode, renkoBrickSize: size }
+          : p
+      )
+    );
+  };
+
+  const handleChangeGridMode = (next: GridLayoutMode) => {
+    setGridMode(next);
+    setMaximizedPaneId(null);
+    if (next !== '1x1') {
+      // Seed secondary panes cleanly with complementary timeframes for active symbol if still default
+      setGridPanes((prev) => {
+        const nextPanes = [...prev];
+        const fallbackTfs: Timeframe[] = [interval, '1h', '4h', '1d'];
+        for (let i = 0; i < 4; i++) {
+          if (!nextPanes[i]) {
+            nextPanes[i] = {
+              id: `pane-${i}`,
+              symbol: dataset.symbol,
+              exchange,
+              interval: fallbackTfs[i],
+              chartType,
+              renkoBrickMode,
+              renkoBrickSize,
+            };
+          } else if (i > 0 && gridSync.symbol) {
+            nextPanes[i] = { ...nextPanes[i], symbol: dataset.symbol, exchange };
+          }
+        }
+        return nextPanes;
+      });
+    } else {
+      setFocusedPaneId('pane-0');
+    }
+  };
+
+  const handleToggleGridSync = (key: keyof GridSyncOptions) => {
+    setGridSync((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      if (next.symbol && key === 'symbol') {
+        setGridPanes((panes) =>
+          panes.map((p) => ({ ...p, symbol: dataset.symbol, exchange }))
+        );
+      }
+      if (next.chartType && key === 'chartType') {
+        setGridPanes((panes) =>
+          panes.map((p) => ({ ...p, chartType, renkoBrickMode, renkoBrickSize }))
+        );
+      }
+      if (next.interval && key === 'interval') {
+        setGridPanes((panes) => panes.map((p) => ({ ...p, interval })));
+      }
+      return next;
+    });
+  };
+
+  const handleCreateAlertFromDrawing = useCallback(
+    (sym: string, drawing: ChartDrawing, price: number) => {
+      setShowWorkspace(false);
+      setShowPaperTicket(false);
+      setAlertPrefill({
+        kind: 'drawing',
+        symbol: sym,
+        targetValue: price,
+        drawingId: drawing.id,
+        drawingLabel: getDrawingDisplayName(drawing),
+      });
+      setRightDrawer('alerts');
+    },
+    []
+  );
+
+  const unreadAlertCount = alertLogs.filter((l) => !l.acknowledged).length;
+
+  const renderPrimaryPriceChart = (compactMode = false, hideFavBar = false) => (
+    <PriceChart
+      paneId="pane-0"
+      symbol={dataset.symbol}
+      bars={primaryTransformed.bars}
+      plots={mergedPlots}
+      hlines={mergedHlines}
+      plotShapes={mergedPlotShapes}
+      bgColors={mergedBgColors}
+      trades={showStrategyOverlays ? backtestResult.trades : []}
+      isDark={theme === 'dark'}
+      focusedTradeId={focusedTradeId}
+      onClearFocus={() => setFocusedTradeId(null)}
+      activeTool={focusedPaneId === 'pane-0' || gridMode === '1x1' ? activeTool : 'crosshair'}
+      drawings={symbolDrawings}
+      onAddDrawing={handleAddDrawing}
+      onUpdateDrawing={handleUpdateDrawing}
+      onDeleteDrawing={handleDeleteDrawing}
+      onDuplicateDrawing={handleDuplicateDrawing}
+      onFinishTool={() => setActiveTool('crosshair')}
+      isReplayActive={replayActive}
+      timeframe={dataset.interval}
+      isLiveTicking={isLiveActive}
+      liveTick={liveTick}
+      magnetMode={magnetMode}
+      stayInDrawingMode={stayInDrawingMode}
+      hideDrawings={hideDrawings}
+      strategyTitle={backtestResult.config.title || activeStrategy.name}
+      strategyOnChart={strategyOnChart}
+      strategyVisible={strategyVisible}
+      onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
+      onRemoveStrategy={() => {
+        setStrategyOnChart(false);
+        setFocusedTradeId(null);
+        showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
+      }}
+      quickIndicatorChips={quickIndicatorChips}
+      onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
+      onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
+      onRemoveQuickIndicator={handleRemoveQuickIndicator}
+      positionOverlay={
+        activePaperPosition
+          ? {
+              id: activePaperPosition.id,
+              side: activePaperPosition.side,
+              entryPrice: activePaperPosition.entryPrice,
+              qty: activePaperPosition.qty,
+              sizeUsd: activePaperPosition.sizeUsd,
+              stopLoss: activePaperPosition.stopLoss,
+              takeProfit: activePaperPosition.takeProfit,
+            }
+          : null
+      }
+      onUpdatePositionSlTp={handleUpdatePaperPositionSlTp}
+      onClosePosition={handleCloseLivePaperPosition}
+      chartSettings={chartSettings}
+      onOpenChartSettings={() => setShowSettingsModal(true)}
+      exchangeLabel={exchangeDisplay}
+      chartType={chartType}
+      renkoBrickLabel={primaryRenkoLabel}
+      onSelectTool={setActiveTool}
+      favoriteTools={favoriteTools}
+      onToggleFavoriteTool={handleToggleFavoriteTool}
+      onResetFavoriteTools={handleResetFavoriteTools}
+      alerts={alerts}
+      onCreateAlertFromDrawing={(d, price) => handleCreateAlertFromDrawing(dataset.symbol, d, price)}
+      focusedDrawingId={focusedDrawingId}
+      onClearFocusedDrawing={() => setFocusedDrawingId(null)}
+      syncCrosshair={gridSync.crosshair}
+      compact={compactMode}
+      hideFavoriteBar={hideFavBar}
+    />
+  );
+
+  const visibleGridCount =
+    gridMode === '1x1' ? 1 : gridMode === '1x2' || gridMode === '2x1' ? 2 : 4;
+
+  const gridClassName =
+    maximizedPaneId || gridMode === '1x1'
+      ? 'grid grid-cols-1 grid-rows-1'
+      : gridMode === '1x2'
+        ? 'grid grid-cols-1 md:grid-cols-2 grid-rows-1 gap-px bg-[#e4e4e7] dark:bg-[#242427]'
+        : gridMode === '2x1'
+          ? 'grid grid-cols-1 grid-rows-2 gap-px bg-[#e4e4e7] dark:bg-[#242427]'
+          : 'grid grid-cols-1 md:grid-cols-2 grid-rows-2 gap-px bg-[#e4e4e7] dark:bg-[#242427]';
+
   const renderChartPane = () => (
     <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
       {/* TradingView Grouped Left Drawing Rail with Flyout Sub-Menus */}
@@ -1522,70 +1938,97 @@ export default function App() {
         onToggleFavoriteTool={handleToggleFavoriteTool}
       />
 
-      {/* Canvas Superchart */}
+      {/* Canvas Superchart / Synchronized Multi-Chart Split Grid */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        <PriceChart
-          symbol={dataset.symbol}
-          bars={visibleBars}
-          plots={mergedPlots}
-          hlines={mergedHlines}
-          plotShapes={mergedPlotShapes}
-          bgColors={mergedBgColors}
-          trades={showStrategyOverlays ? backtestResult.trades : []}
-          isDark={theme === 'dark'}
-          focusedTradeId={focusedTradeId}
-          onClearFocus={() => setFocusedTradeId(null)}
-          activeTool={activeTool}
-          drawings={symbolDrawings}
-          onAddDrawing={handleAddDrawing}
-          onUpdateDrawing={handleUpdateDrawing}
-          onDeleteDrawing={handleDeleteDrawing}
-          onDuplicateDrawing={handleDuplicateDrawing}
-          onFinishTool={() => setActiveTool('crosshair')}
-          isReplayActive={replayActive}
-          timeframe={dataset.interval}
-          isLiveTicking={isLiveActive}
-          liveTick={liveTick}
-          magnetMode={magnetMode}
-          stayInDrawingMode={stayInDrawingMode}
-          hideDrawings={hideDrawings}
-          strategyTitle={backtestResult.config.title || activeStrategy.name}
-          strategyOnChart={strategyOnChart}
-          strategyVisible={strategyVisible}
-          onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
-          onRemoveStrategy={() => {
-            setStrategyOnChart(false);
-            setFocusedTradeId(null);
-            showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
-          }}
-          quickIndicatorChips={quickIndicatorChips}
-          onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
-          onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
-          onRemoveQuickIndicator={handleRemoveQuickIndicator}
-          positionOverlay={
-            activePaperPosition
-              ? {
-                  id: activePaperPosition.id,
-                  side: activePaperPosition.side,
-                  entryPrice: activePaperPosition.entryPrice,
-                  qty: activePaperPosition.qty,
-                  sizeUsd: activePaperPosition.sizeUsd,
-                  stopLoss: activePaperPosition.stopLoss,
-                  takeProfit: activePaperPosition.takeProfit,
-                }
-              : null
-          }
-          onUpdatePositionSlTp={handleUpdatePaperPositionSlTp}
-          onClosePosition={handleCloseLivePaperPosition}
-          chartSettings={chartSettings}
-          onOpenChartSettings={() => setShowSettingsModal(true)}
-          exchangeLabel={exchangeDisplay}
-          chartType={chartType}
-          onSelectTool={setActiveTool}
-          favoriteTools={favoriteTools}
-          onToggleFavoriteTool={handleToggleFavoriteTool}
-          onResetFavoriteTools={handleResetFavoriteTools}
-        />
+        {gridMode === '1x1' ? (
+          renderPrimaryPriceChart(false, false)
+        ) : (
+          <div className={`flex-1 min-h-0 min-w-0 overflow-hidden ${gridClassName}`}>
+            {/* Primary Pane (Pane 0) */}
+            {(!maximizedPaneId || maximizedPaneId === 'pane-0') && (
+              <div
+                onMouseDown={() => setFocusedPaneId('pane-0')}
+                className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden bg-white dark:bg-[#121212] border ${
+                  focusedPaneId === 'pane-0'
+                    ? 'border-[#0fa981]/80'
+                    : 'border-[#e4e4e7] dark:border-[#242427]'
+                }`}
+              >
+                <div className="h-7 px-2 border-b border-[#e4e4e7] dark:border-[#242427] bg-[#f8f8fa] dark:bg-[#141416] flex items-center justify-between gap-2 shrink-0 select-none text-[11px]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`font-semibold truncate ${focusedPaneId === 'pane-0' ? 'text-[#0fa981]' : 'text-[#111113] dark:text-[#e4e4e7]'}`}>
+                      {dataset.symbol}
+                    </span>
+                    <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
+                    <span className="font-mono text-[#52525b] dark:text-[#b4b4ba]">{dataset.interval}</span>
+                    <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
+                    <span className="text-[10px] font-mono text-[#71717a]">Primary</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMaximizedPaneId((id) => (id === 'pane-0' ? null : 'pane-0'));
+                    }}
+                    title={maximizedPaneId === 'pane-0' ? 'Restore grid' : 'Maximize pane'}
+                    className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0 min-w-0">
+                  {renderPrimaryPriceChart(true, focusedPaneId !== 'pane-0')}
+                </div>
+              </div>
+            )}
+
+            {/* Secondary Independent Multi-Timeframe Panes */}
+            {gridPanes.slice(1, visibleGridCount).map((pane) => {
+              if (maximizedPaneId && maximizedPaneId !== pane.id) return null;
+              return (
+                <SplitChartPane
+                  key={pane.id}
+                  pane={pane}
+                  isFocused={focusedPaneId === pane.id}
+                  isMaximized={maximizedPaneId === pane.id}
+                  isDark={theme === 'dark'}
+                  isLiveActive={isLiveActive}
+                  range={range}
+                  syncCrosshair={gridSync.crosshair}
+                  chartSettings={chartSettings}
+                  activeTool={activeTool}
+                  drawings={drawingsMap[pane.symbol] ?? []}
+                  alerts={alerts}
+                  onFocus={() => setFocusedPaneId(pane.id)}
+                  onToggleMaximize={() =>
+                    setMaximizedPaneId((id) => (id === pane.id ? null : pane.id))
+                  }
+                  onUpdatePane={(patch) => {
+                    setGridPanes((prev) =>
+                      prev.map((p) => {
+                        if (patch.interval && gridSync.interval) return { ...p, interval: patch.interval };
+                        if (patch.symbol && gridSync.symbol) {
+                          return { ...p, symbol: patch.symbol, exchange: patch.exchange ?? p.exchange };
+                        }
+                        return p.id === pane.id ? { ...p, ...patch } : p;
+                      })
+                    );
+                    if (patch.interval && gridSync.interval) {
+                      handleSelectTimeframe(patch.interval);
+                    }
+                  }}
+                  onAddDrawing={handleAddDrawingForSymbol}
+                  onUpdateDrawing={handleUpdateDrawingForSymbol}
+                  onDeleteDrawing={handleDeleteDrawingForSymbol}
+                  onDuplicateDrawing={handleDuplicateDrawingForSymbol}
+                  onFinishTool={() => setActiveTool('crosshair')}
+                  onCreateAlertFromDrawing={handleCreateAlertFromDrawing}
+                  onOpenChartSettings={() => setShowSettingsModal(true)}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {/* Inline Bar Replay Control Bar with Date Picker & Scrubber */}
         {replayActive && (
@@ -1828,6 +2271,15 @@ export default function App() {
     const clean = sym.trim().toUpperCase();
     if (!clean) return;
     setShowWorkspace(false);
+
+    // If a secondary split-grid pane is focused and Symbol sync is OFF, update just that pane
+    if (gridMode !== '1x1' && focusedPaneId !== 'pane-0' && !gridSync.symbol) {
+      setGridPanes((prev) =>
+        prev.map((p) => (p.id === focusedPaneId ? { ...p, symbol: clean, exchange: exId } : p))
+      );
+      return;
+    }
+
     setExchange(exId);
     setSymbolInput(clean);
     setActiveQuickRange('ALL');
@@ -1845,15 +2297,28 @@ export default function App() {
         prev.map((t) => (t.id === activeTabId ? { ...t, symbol: clean, exchange: exId } : t))
       );
     }
+    if (gridSync.symbol) {
+      setGridPanes((prev) => prev.map((p) => ({ ...p, symbol: clean, exchange: exId })));
+    }
     void loadSymbol(clean, interval, range, exId);
   };
 
   const handleSelectTimeframe = (tf: Timeframe) => {
+    if (gridMode !== '1x1' && focusedPaneId !== 'pane-0' && !gridSync.interval) {
+      setGridPanes((prev) =>
+        prev.map((p) => (p.id === focusedPaneId ? { ...p, interval: tf } : p))
+      );
+      setShowTimeframeMenu(false);
+      return;
+    }
     setIntervalState(tf);
     setShowTimeframeMenu(false);
     setChartTabs((prev) =>
       prev.map((t) => (t.id === activeTabId ? { ...t, timeframe: tf } : t))
     );
+    if (gridSync.interval) {
+      setGridPanes((prev) => prev.map((p) => ({ ...p, interval: tf })));
+    }
     void loadSymbol(symbolInput, tf, range, exchange);
   };
 
@@ -2111,20 +2576,15 @@ export default function App() {
 
           <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
 
-          {/* Chart Style Toggle (Candles / Line) */}
-          <button
-            type="button"
-            onClick={() => setChartType((t) => (t === 'candles' ? 'line' : 'candles'))}
-            title={chartType === 'candles' ? 'Switch to line chart' : 'Switch to candlestick chart'}
-            aria-label="Toggle chart style"
-            className="p-1.5 rounded-lg text-[#52525b] dark:text-[#d4d4d8] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white transition-colors shrink-0 cursor-pointer"
-          >
-            {chartType === 'candles' ? (
-              <CandlestickChart className="w-4 h-4" />
-            ) : (
-              <LineChart className="w-4 h-4" />
-            )}
-          </button>
+          {/* Chart Style Picker (Candles, Hollow, Bars, Line, Area, Heikin Ashi, Renko) */}
+          <ChartTypePicker
+            value={activeChartType}
+            renkoBrickMode={activeRenkoMode}
+            renkoBrickSize={activeRenkoSize}
+            effectiveBrickSize={primaryTransformed.effectiveBrickSize}
+            onChangeType={handleChangeChartType}
+            onChangeRenko={handleChangeRenko}
+          />
 
           <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
 
@@ -2500,8 +2960,16 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right Side of Secondary Toolbar: Layout Dropdown + Fullscreen + Trade Paper Button */}
+        {/* Right Side of Secondary Toolbar: Grid Picker + Layout Dropdown + Fullscreen + Trade Paper Button */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Multi-Chart Split Grid Switcher */}
+          <GridLayoutPicker
+            mode={gridMode}
+            sync={gridSync}
+            onChangeMode={handleChangeGridMode}
+            onToggleSync={handleToggleGridSync}
+          />
+
           {/* Layout Switcher Dropdown */}
           <div ref={layoutMenuRef} className="relative">
             <button
@@ -2907,8 +3375,8 @@ export default function App() {
           />
         )}
 
-        {/* Toggleable Watchlist Rail */}
-        {showWatchlist && !showPaperTicket && !showWorkspace && (
+        {/* Single Active Right Drawer Slot: Watchlist | Object Tree | Alerts */}
+        {rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace && (
           <WatchlistRail
             activeSymbol={dataset.symbol}
             activeExchange={exchange}
@@ -2919,29 +3387,136 @@ export default function App() {
               setChartTabs((prev) =>
                 prev.map((t) => (t.id === activeTabId ? { ...t, symbol: sym } : t))
               );
+              if (gridSync.symbol) {
+                setGridPanes((prev) => prev.map((p) => ({ ...p, symbol: sym, exchange })));
+              }
               loadSymbol(sym, interval, range, exchange);
             }}
           />
         )}
 
-        {/* Far-Right Vertical Tool Rail (matching Vela screenshot) */}
+        {rightDrawer === 'layers' && !showPaperTicket && !showWorkspace && (
+          <ObjectTreePanel
+            symbol={dataset.symbol}
+            drawings={symbolDrawings}
+            indicatorChips={quickIndicatorChips}
+            strategyTitle={backtestResult.config.title || activeStrategy.name}
+            strategyOnChart={strategyOnChart}
+            strategyVisible={strategyVisible}
+            activePosition={activePaperPosition}
+            onFocusDrawing={(id) => {
+              setFocusedPaneId('pane-0');
+              setFocusedDrawingId(id);
+            }}
+            onUpdateDrawing={handleUpdateDrawing}
+            onDeleteDrawing={handleDeleteDrawing}
+            onDuplicateDrawing={handleDuplicateDrawing}
+            onReorderDrawing={handleReorderDrawing}
+            onEditDrawingSettings={(d) => setEditingTreeDrawing(d)}
+            onBulkUpdateDrawings={handleBulkUpdateDrawings}
+            onToggleIndicatorVisible={handleToggleQuickIndicatorVisible}
+            onOpenIndicatorSettings={(id) => setEditingIndicatorId(id)}
+            onRemoveIndicator={handleRemoveQuickIndicator}
+            onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
+            onRemoveStrategy={() => {
+              setStrategyOnChart(false);
+              setFocusedTradeId(null);
+            }}
+            onClosePosition={handleCloseLivePaperPosition}
+            onClose={() => setRightDrawer(null)}
+          />
+        )}
+
+        {rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace && (
+          <AlertsPanel
+            symbol={dataset.symbol}
+            interval={dataset.interval}
+            currentPrice={visibleBars.length > 0 ? visibleBars[visibleBars.length - 1].close : 0}
+            drawings={symbolDrawings}
+            plots={mergedPlots}
+            alerts={alerts}
+            logs={alertLogs}
+            prefill={alertPrefill}
+            onClearPrefill={() => setAlertPrefill(null)}
+            onCreateAlert={(rule) => {
+              setAlerts((prev) => [rule, ...prev]);
+              showToast('success', `Alert created for ${rule.symbol}`);
+            }}
+            onToggleAlertEnabled={(id) =>
+              setAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a)))
+            }
+            onDeleteAlert={(id) => setAlerts((prev) => prev.filter((a) => a.id !== id))}
+            onAcknowledgeLogs={() =>
+              setAlertLogs((prev) => prev.map((l) => (l.acknowledged ? l : { ...l, acknowledged: true })))
+            }
+            onClearLogs={() => setAlertLogs([])}
+            onJumpToSymbol={(sym) => {
+              setSymbolInput(sym);
+              void loadSymbol(sym, interval, range, exchange);
+            }}
+            onClose={() => setRightDrawer(null)}
+          />
+        )}
+
+        {/* Far-Right Vertical Tool Rail */}
         <aside className="w-11 shrink-0 border-l border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex flex-col items-center py-2.5 gap-1.5 select-none z-20">
           <button
             type="button"
             onClick={() => {
               setShowWorkspace(false);
               setShowPaperTicket(false);
-              setShowWatchlist((w) => !w);
+              setRightDrawer((d) => (d === 'watchlist' ? null : 'watchlist'));
             }}
             title="Watchlist"
             aria-label="Toggle watchlist"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              showWatchlist && !showPaperTicket && !showWorkspace
+              rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace
                 ? 'bg-[#27272a]/10 dark:bg-white/12 text-[#111113] dark:text-white'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
           >
             <List className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowPaperTicket(false);
+              setRightDrawer((d) => (d === 'alerts' ? null : 'alerts'));
+            }}
+            title="Alerts"
+            aria-label="Toggle alerts panel"
+            className={`relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace
+                ? 'bg-amber-500/15 text-amber-500'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Bell className="w-[17px] h-[17px]" />
+            {unreadAlertCount > 0 && (
+              <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-1 rounded-full bg-amber-500 text-[9px] font-bold text-white flex items-center justify-center font-mono">
+                {unreadAlertCount > 9 ? '9+' : unreadAlertCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowPaperTicket(false);
+              setRightDrawer((d) => (d === 'layers' ? null : 'layers'));
+            }}
+            title="Object Tree & Drawing Layers"
+            aria-label="Toggle object tree"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              rightDrawer === 'layers' && !showPaperTicket && !showWorkspace
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Layers3 className="w-[17px] h-[17px]" />
           </button>
 
           <button
@@ -3194,6 +3769,22 @@ export default function App() {
             setPaperAccount((prev) => ({ ...prev, feePct }))
           }
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {/* Drawing Settings Modal opened from Object Tree */}
+      {editingTreeDrawing && (
+        <DrawingSettingsModal
+          drawing={editingTreeDrawing}
+          onUpdate={(updated) => {
+            handleUpdateDrawing(updated);
+            setEditingTreeDrawing(updated);
+          }}
+          onDelete={(id) => {
+            handleDeleteDrawing(id);
+            setEditingTreeDrawing(null);
+          }}
+          onClose={() => setEditingTreeDrawing(null)}
         />
       )}
 

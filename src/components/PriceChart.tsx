@@ -15,12 +15,15 @@ import {
   X,
   ChevronDown,
   ChevronUp,
+  Bell,
 } from 'lucide-react';
 import { isIntradayTimeframe, timeframeToSeconds } from '../data/marketData';
 import type {
+  AlertRule,
   BgColorEvent,
   ChartDrawing,
   ChartSettings,
+  ChartType,
   DrawingTool,
   HLineDef,
   OHLCVBar,
@@ -40,6 +43,8 @@ import { DrawingSettingsModal } from './DrawingSettingsModal';
 import { DEFAULT_FAVORITE_TOOLS } from './DrawingRail';
 import { FavoriteToolsBar } from './FavoriteToolsBar';
 import { getSymbolBadgeStyle } from './SymbolSearchModal';
+import { getDrawingAlertPrice } from '../utils/alertEngine';
+import { crosshairBus } from '../utils/crosshairBus';
 
 export interface QuickIndicatorChip {
   id: string;
@@ -106,11 +111,20 @@ interface PriceChartProps {
   chartSettings?: ChartSettings;
   onOpenChartSettings?: () => void;
   exchangeLabel?: string;
-  chartType?: 'candles' | 'line';
+  chartType?: ChartType;
+  renkoBrickLabel?: string;
   onSelectTool?: (tool: DrawingTool) => void;
   favoriteTools?: DrawingTool[];
   onToggleFavoriteTool?: (tool: DrawingTool) => void;
   onResetFavoriteTools?: () => void;
+  alerts?: AlertRule[];
+  onCreateAlertFromDrawing?: (drawing: ChartDrawing, price: number) => void;
+  focusedDrawingId?: string | null;
+  onClearFocusedDrawing?: () => void;
+  paneId?: string;
+  syncCrosshair?: boolean;
+  compact?: boolean;
+  hideFavoriteBar?: boolean;
 }
 
 interface CameraState {
@@ -226,17 +240,27 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   onOpenChartSettings,
   exchangeLabel,
   chartType: controlledChartType,
+  renkoBrickLabel,
   onSelectTool,
   favoriteTools = DEFAULT_FAVORITE_TOOLS,
   onToggleFavoriteTool,
   onResetFavoriteTools,
+  alerts = [],
+  onCreateAlertFromDrawing,
+  focusedDrawingId = null,
+  onClearFocusedDrawing,
+  paneId = 'primary',
+  syncCrosshair = true,
+  compact = false,
+  hideFavoriteBar = false,
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [internalChartType] = useState<'candles' | 'line'>('candles');
+  const [internalChartType] = useState<ChartType>('candles');
   const chartType = controlledChartType ?? internalChartType;
+  const syncedCrosshairTsRef = useRef<number | null>(null);
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [autoScale, setAutoScale] = useState(true);
@@ -317,6 +341,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onUpdatePositionSlTp,
     onClosePosition,
     chartSettings: activeSettings,
+    alerts,
+    paneId,
+    syncCrosshair,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
@@ -354,6 +381,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onUpdatePositionSlTp,
     onClosePosition,
     chartSettings: activeSettings,
+    alerts,
+    paneId,
+    syncCrosshair,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
@@ -631,13 +661,45 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    // 4. Candles or Line series
-    if (cType === 'candles') {
-      const bodyW = Math.max(1, Math.min(18, g.stepX * 0.72));
+    // 4. Candles, Hollow Candles, OHLC Bars, Heikin Ashi, Renko, Line, or Area
+    if (cType === 'candles' || cType === 'heikin_ashi' || cType === 'renko') {
+      const bodyW =
+        cType === 'renko'
+          ? Math.max(2, Math.min(22, g.stepX * 0.96))
+          : Math.max(1, Math.min(18, g.stepX * 0.72));
       for (let i = g.iStart; i <= g.iEnd; i++) {
         const b = bArr[i];
         const x = g.xAt(i);
         const col = b.close >= b.open ? bull : bear;
+        if (cType !== 'renko') {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(Math.round(x) + 0.5, g.yAt(b.high));
+          ctx.lineTo(Math.round(x) + 0.5, g.yAt(b.low));
+          ctx.stroke();
+        }
+
+        const yO = g.yAt(b.open);
+        const yC = g.yAt(b.close);
+        const top = Math.min(yO, yC);
+        const bh = Math.max(1.2, Math.abs(yC - yO));
+        ctx.fillStyle = col;
+        ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+        if (cType === 'renko') {
+          ctx.strokeStyle = dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.5)';
+          ctx.lineWidth = 0.75;
+          ctx.strokeRect(x - bodyW / 2, top, bodyW, bh);
+        }
+      }
+    } else if (cType === 'hollow') {
+      const bodyW = Math.max(1.5, Math.min(18, g.stepX * 0.72));
+      for (let i = g.iStart; i <= g.iEnd; i++) {
+        const b = bArr[i];
+        const prevClose = i > 0 ? bArr[i - 1].close : b.open;
+        const isUpCandle = b.close >= b.open;
+        const col = b.close >= prevClose ? bull : bear;
+        const x = g.xAt(i);
         ctx.strokeStyle = col;
         ctx.lineWidth = 1;
         ctx.beginPath();
@@ -648,26 +710,68 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const yO = g.yAt(b.open);
         const yC = g.yAt(b.close);
         const top = Math.min(yO, yC);
-        const bh = Math.max(1.2, Math.abs(yC - yO));
-        ctx.fillStyle = col;
-        ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+        const bh = Math.max(1.4, Math.abs(yC - yO));
+        if (isUpCandle) {
+          ctx.fillStyle = bg;
+          ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.strokeRect(x - bodyW / 2 + 0.5, top + 0.5, Math.max(1, bodyW - 1), Math.max(1, bh - 1));
+        } else {
+          ctx.fillStyle = col;
+          ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+        }
+      }
+    } else if (cType === 'bars') {
+      const tickW = Math.max(2, Math.min(8, g.stepX * 0.36));
+      ctx.lineWidth = 1.3;
+      for (let i = g.iStart; i <= g.iEnd; i++) {
+        const b = bArr[i];
+        const x = Math.round(g.xAt(i)) + 0.5;
+        const yO = Math.round(g.yAt(b.open)) + 0.5;
+        const yC = Math.round(g.yAt(b.close)) + 0.5;
+        ctx.strokeStyle = b.close >= b.open ? bull : bear;
+        ctx.beginPath();
+        ctx.moveTo(x, g.yAt(b.high));
+        ctx.lineTo(x, g.yAt(b.low));
+        ctx.moveTo(x - tickW, yO);
+        ctx.lineTo(x, yO);
+        ctx.moveTo(x, yC);
+        ctx.lineTo(x + tickW, yC);
+        ctx.stroke();
       }
     } else if (bArr.length > 0) {
-      ctx.strokeStyle = '#2962ff';
-      ctx.lineWidth = 2;
+      const lineCol = '#0fa981';
       ctx.beginPath();
       let started = false;
+      let firstX = PAD_LEFT;
+      let lastX = PAD_LEFT;
       for (let i = g.iStart; i <= g.iEnd; i++) {
         const x = g.xAt(i);
         const y = g.yAt(bArr[i].close);
         if (!started) {
           ctx.moveTo(x, y);
+          firstX = x;
           started = true;
         } else {
           ctx.lineTo(x, y);
         }
+        lastX = x;
       }
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 2;
       ctx.stroke();
+
+      if (cType === 'area' && started) {
+        ctx.lineTo(lastX, priceBottom);
+        ctx.lineTo(firstX, priceBottom);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, PAD_TOP, 0, priceBottom);
+        grad.addColorStop(0, 'rgba(15, 169, 129, 0.28)');
+        grad.addColorStop(1, 'rgba(15, 169, 129, 0.01)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
     }
 
     // 5. Overlay Indicators
@@ -793,6 +897,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         formatBarDate: formatBarDateAt,
       };
       for (const d of dArr) {
+        if (d.visible === false) continue;
         if (d.type === 'hline' || d.type === 'hray' || d.type === 'vline' || d.type === 'crossline') continue;
         renderDrawingItem(d, {
           ...commonRc,
@@ -949,6 +1054,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         formatBarDate: formatBarDateAt,
       };
       for (const d of dArr) {
+        if (d.visible === false) continue;
         if (d.type !== 'hline' && d.type !== 'hray' && d.type !== 'vline' && d.type !== 'crossline') continue;
         renderDrawingItem(d, {
           ...commonRc,
@@ -956,6 +1062,51 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           isHovered: d.id === hoveredDrawingIdRef.current && tool === 'crosshair',
           isDraft: false,
         });
+      }
+    }
+
+    // 9c. Active Price / Drawing Alert Lines (amber dashed)
+    const symAlerts = dataRef.current.alerts.filter(
+      (a) => a.enabled && a.symbol === dataRef.current.symbol && (a.kind === 'price' || a.kind === 'drawing')
+    );
+    if (symAlerts.length > 0 && bArr.length > 0) {
+      const lastBarIdx = bArr.length - 1;
+      for (const alert of symAlerts) {
+        let lvl: number | null = alert.targetValue;
+        if (alert.kind === 'drawing' && alert.drawingId) {
+          const found = dArr.find((dr) => dr.id === alert.drawingId);
+          if (found) lvl = getDrawingAlertPrice(found, lastBarIdx);
+        }
+        if (lvl === null || !Number.isFinite(lvl)) continue;
+        const y = Math.round(g.yAt(lvl)) + 0.5;
+        if (y < PAD_TOP || y > priceBottom) continue;
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.restore();
+
+        // Compact alert tag on right edge
+        const label = `⏰ ${formatPrice(lvl)}`;
+        ctx.font = '600 9.5px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(label).width + 10;
+        const bx = rightEdge - tw - 4;
+        const by = y - 8;
+        ctx.fillStyle = dark ? 'rgba(24, 24, 27, 0.92)' : 'rgba(255, 255, 255, 0.94)';
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d97706';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, bx + 5, y + 0.5);
       }
     }
 
@@ -1410,6 +1561,43 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         }
       }
     }
+
+    // Synced remote crosshair from sibling split-grid pane (zero React re-renders!)
+    const remoteTs = syncedCrosshairTsRef.current;
+    if (!hover && remoteTs !== null && dataRef.current.syncCrosshair && cs.showCrosshair && bArr.length > 0) {
+      let bestIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < bArr.length; i++) {
+        const dist = Math.abs(bArr[i].time - remoteTs);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = i;
+        }
+      }
+      const rx = Math.round(g.xAt(bestIdx)) + 0.5;
+      if (rx >= PAD_LEFT && rx <= rightEdge) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(15, 169, 129, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(rx, PAD_TOP);
+        ctx.lineTo(rx, g.h - PAD_BOTTOM);
+        ctx.stroke();
+        ctx.restore();
+
+        const dateTxt = formatBarDateAt(bestIdx);
+        ctx.font = '10px "JetBrains Mono", monospace';
+        const dw = Math.max(76, ctx.measureText(dateTxt).width + 12);
+        const bx = Math.max(2, Math.min(rightEdge - dw, rx - dw / 2));
+        ctx.fillStyle = '#0fa981';
+        ctx.fillRect(bx, g.h - PAD_BOTTOM + 2, dw, PAD_BOTTOM - 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(dateTxt, bx + dw / 2, g.h - PAD_BOTTOM / 2);
+      }
+    }
   }, [bgMap, getCoords, formatBarDateAt]);
 
   const scheduleRender = useCallback(() => {
@@ -1457,7 +1645,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Re-render whenever React data props update
   useEffect(() => {
     scheduleRender();
-  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, activeSettings, scheduleRender]);
+  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, activeSettings, alerts, scheduleRender]);
 
   // Symbol/timeframe camera reset (preserve zoom & position during live ticks and replay!)
   const prevKeyRef = useRef(`${symbol}:${timeframe}`);
@@ -1547,6 +1735,40 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     setLegendIdx(trade.entryBar);
     scheduleRender();
   }, [focusedTradeId, trades, bars.length, scheduleRender, stopInertia]);
+
+  // Focus clicked drawing from Object Tree panel
+  useEffect(() => {
+    if (!focusedDrawingId || bars.length === 0) return;
+    const d = drawings.find((item) => item.id === focusedDrawingId);
+    if (!d) return;
+    setSelectedId(d.id);
+    stopInertia();
+    if (d.type !== 'hline' && d.type !== 'hray' && d.type !== 'crossline') {
+      const bMin = Math.min(d.bar1, d.bar2, d.bar3 ?? d.bar1);
+      const bMax = Math.max(d.bar1, d.bar2, d.bar3 ?? d.bar1);
+      const span = Math.max(20, bMax - bMin);
+      const pad = Math.round(span * 0.6);
+      const start = Math.max(-5, Math.floor(bMin - pad));
+      const end = Math.min(bars.length - 1 + DEFAULT_RIGHT_OFFSET + 8, Math.ceil(bMax + pad));
+      cameraRef.current.start = start;
+      cameraRef.current.end = Math.max(end, start + 30);
+    }
+    cameraRef.current.manualMin = null;
+    cameraRef.current.manualMax = null;
+    setAutoScale(true);
+    scheduleRender();
+    onClearFocusedDrawing?.();
+  }, [focusedDrawingId, drawings, bars.length, scheduleRender, stopInertia, onClearFocusedDrawing]);
+
+  // Subscribe to sibling split-grid pane crosshair broadcasts
+  useEffect(() => {
+    return crosshairBus.subscribe((event) => {
+      if (event.sourceId === paneId) return;
+      if (!dataRef.current.syncCrosshair) return;
+      syncedCrosshairTsRef.current = event.timestamp;
+      scheduleRender();
+    });
+  }, [paneId, scheduleRender]);
 
   // Commit helper (defined early so keyboard Enter can finalize path polyline)
   const commitDrawingRef = useRef<(d: ChartDrawing) => void>(() => {});
@@ -1781,7 +2003,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
       if (!dataRef.current.hideDrawings) {
         const hit = hitTestDrawings(
-          dataRef.current.drawings,
+          dataRef.current.drawings.filter((item) => item.visible !== false),
           x,
           y,
           selectedId,
@@ -2183,6 +2405,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     // Hover tracking (zero React state thrash!)
     hoverRef.current = { x, y, barFloat: pt.barFloat, barIdx: pt.barIdx, price: pt.price, snapped: pt.snapped };
+    if (dataRef.current.syncCrosshair && dataRef.current.bars.length > 0) {
+      const clampedIdx = Math.max(0, Math.min(dataRef.current.bars.length - 1, Math.round(pt.barFloat)));
+      crosshairBus.emit(dataRef.current.paneId, dataRef.current.bars[clampedIdx].time);
+    }
 
     if (measureRef.current && !measureRef.current.locked) {
       measureRef.current = { ...measureRef.current, bar2: pt.barFloat, price2: pt.price };
@@ -2216,7 +2442,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         posHoverKindRef.current = null;
         if (!dataRef.current.hideDrawings) {
           const hit = hitTestDrawings(
-            dataRef.current.drawings,
+            dataRef.current.drawings.filter((item) => item.visible !== false),
             x,
             y,
             selectedId,
@@ -2336,7 +2562,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // Double-click a text drawing -> edit note inline; other drawings -> open settings modal!
     if (dataRef.current.activeTool === 'crosshair' && !dataRef.current.hideDrawings) {
       const hit = hitTestDrawings(
-        dataRef.current.drawings,
+        dataRef.current.drawings.filter((item) => item.visible !== false),
         x,
         y,
         selectedId,
@@ -2451,6 +2677,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               <span className="text-[11px] font-medium text-[#71717a] dark:text-[#9a9aa0]">
                 {timeframe}
               </span>
+              {chartType === 'heikin_ashi' && (
+                <>
+                  <span className="text-[#a1a1aa] dark:text-[#52525b]" aria-hidden="true">·</span>
+                  <span className="text-[11px] font-medium text-[#0fa981]">HA</span>
+                </>
+              )}
+              {chartType === 'renko' && (
+                <>
+                  <span className="text-[#a1a1aa] dark:text-[#52525b]" aria-hidden="true">·</span>
+                  <span className="text-[11px] font-mono text-[#0fa981]">
+                    Renko{renkoBrickLabel ? ` (${renkoBrickLabel})` : ''}
+                  </span>
+                </>
+              )}
               {isLiveTicking && !isReplayActive && (
                 <span
                   title="Live market feed"
@@ -2755,6 +2995,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             <Copy className="w-3.5 h-3.5" />
           </button>
 
+          {/* Create Alert from horizontal / trend drawing */}
+          {onCreateAlertFromDrawing &&
+            (selectedDrawing.type === 'hline' ||
+              selectedDrawing.type === 'hray' ||
+              selectedDrawing.type === 'crossline' ||
+              selectedDrawing.type === 'pricelabel' ||
+              selectedDrawing.type === 'trendline' ||
+              selectedDrawing.type === 'ray' ||
+              selectedDrawing.type === 'extline') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const lvl = getDrawingAlertPrice(selectedDrawing, Math.max(0, bars.length - 1));
+                  if (lvl !== null) onCreateAlertFromDrawing(selectedDrawing, lvl);
+                }}
+                title="Add alert at this level"
+                className="p-1 rounded text-[#7a7a82] hover:text-amber-500 hover:bg-amber-500/12 cursor-pointer"
+              >
+                <Bell className="w-3.5 h-3.5" />
+              </button>
+            )}
+
           {/* Settings */}
           <button
             type="button"
@@ -2906,7 +3168,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       )}
 
       {/* Draggable & Customizable Floating Quick-Favorites Drawing Pill */}
-      {onSelectTool && onToggleFavoriteTool && (
+      {!hideFavoriteBar && !compact && onSelectTool && onToggleFavoriteTool && (
         <FavoriteToolsBar
           containerRef={containerRef}
           activeTool={activeTool}
@@ -2983,6 +3245,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           if (dragRef.current.kind === 'none') {
             hoverRef.current = null;
             hoveredDrawingIdRef.current = null;
+            if (dataRef.current.syncCrosshair) {
+              crosshairBus.emit(dataRef.current.paneId, null);
+            }
             scheduleRender();
           }
         }}

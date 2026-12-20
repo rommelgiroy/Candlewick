@@ -152,6 +152,8 @@ export interface ChartDrawing {
   extendRight?: boolean;
   extendLeft?: boolean;
   locked?: boolean;
+  name?: string;
+  visible?: boolean;
   // Fib Retracement & Extension Settings
   fibLevels?: FibLevelDef[];
   showPrices?: boolean;
@@ -499,3 +501,76 @@ export interface LivePaperAccount {
   closedTrades: LivePaperClosedTrade[];
 }
 
+export type ChartType =
+  | 'candles'
+  | 'hollow'
+  | 'bars'
+  | 'line'
+  | 'area'
+  | 'heikin_ashi'
+  | 'renko';
+
+export type RenkoBrickMode = 'atr' | 'fixed';
+
+export type GridLayoutMode = '1x1' | '1x2' | '2x1' | '2x2';
+
+export interface GridSyncOptions {
+  crosshair: boolean;
+  symbol: boolean;
+  interval: boolean;
+  chartType: boolean;
+}
+
+export interface ChartPaneConfig {
+  id: string;
+  symbol: string;
+  exchange: CcxtExchangeId;
+  interval: Timeframe;
+  chartType: ChartType;
+  renkoBrickMode: RenkoBrickMode;
+  renkoBrickSize: number;
+}
+
+export type RightDrawerTab = 'watchlist' | 'layers' | 'alerts' | null;
+
+export type AlertKind = 'price' | 'drawing' | 'indicator';
+
+export type AlertCondition = 'cross' | 'cross_up' | 'cross_down' | 'gt' | 'lt';
+
+export type AlertTriggerMode = 'once' | 'once_per_bar' | 'repeat';
+
+export interface AlertRule {
+  id: string;
+  symbol: string;
+  interval: Timeframe;
+  kind: AlertKind;
+  condition: AlertCondition;
+  targetValue: number;
+  drawingId?: string;
+  drawingLabel?: string;
+  sourcePlotId?: string;
+  sourcePlotLabel?: string;
+  targetPlotId?: string; // if omitted for indicator alert, compare source plot against targetValue
+  targetPlotLabel?: string;
+  triggerMode: AlertTriggerMode;
+  cooldownSec: number;
+  sound: boolean;
+  message: string;
+  enabled: boolean;
+  createdAt: number;
+  lastTriggeredAt?: number;
+  lastTriggeredBarTime?: number;
+  lastSourceValue?: number;
+  lastTargetValue?: number;
+}
+
+export interface AlertLogEntry {
+  id: string;
+  alertId: string;
+  symbol: string;
+  conditionLabel: string;
+  message: string;
+  price: number;
+  triggeredAt: number;
+  acknowledged: boolean;
+}
