@@ -174,7 +174,7 @@ function formatRelativeTime(ts: number): string {
 }
 
 function EquitySparkline({ values, positive }: { values: number[]; positive: boolean }) {
-  if (values.length < 2) return <span className="text-[#787b86]">—</span>;
+  if (values.length < 2) return <span className="text-[#7a7a82]">—</span>;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
@@ -193,7 +193,7 @@ function EquitySparkline({ values, positive }: { values: number[]; positive: boo
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
     .join(' ');
-  const stroke = positive ? '#089981' : '#f23645';
+  const stroke = positive ? '#0fa981' : '#e53945';
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="overflow-visible shrink-0">
       <polyline fill="none" stroke={stroke} strokeWidth="1.6" strokeLinejoin="round" points={pts} />
@@ -632,25 +632,25 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
   // =========================================================================
   if (!activeWorkspace) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] overflow-hidden">
         {/* Hub Header */}
-        <div className="px-5 py-3 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] flex items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-3 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <FolderOpen className="w-4 h-4 text-[#2962ff]" />
-            <h1 className="text-sm font-bold text-[#131722] dark:text-white">Workspaces</h1>
-            <span className="hidden sm:inline text-xs text-[#787b86]">
+            <h1 className="text-sm font-bold text-[#121212] dark:text-white">Workspaces</h1>
+            <span className="hidden sm:inline text-xs text-[#7a7a82]">
               Create a strategy backtest or a manual paper trading session
             </span>
           </div>
           <div className="flex items-center gap-2">
             {saveFeedback && (
-              <span className="text-[11px] font-medium text-[#089981]">{saveFeedback}</span>
+              <span className="text-[11px] font-medium text-[#0fa981]">{saveFeedback}</span>
             )}
             <button
               type="button"
               onClick={onClose}
               title="Back to Superchart"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/70 dark:hover:bg-[#262629] rounded cursor-pointer"
             >
               <X className="w-4 h-4" />
               <span>Chart</span>
@@ -667,7 +667,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => openCreateForm('auto')}
-                  className="group text-left p-5 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] hover:border-[#2962ff] transition-colors cursor-pointer"
+                  className="group text-left p-5 rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] hover:border-[#2962ff] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="w-9 h-9 rounded-md bg-[#2962ff]/12 text-[#2962ff] dark:text-[#5b8cff] flex items-center justify-center">
@@ -678,10 +678,10 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                       Create
                     </span>
                   </div>
-                  <h2 className="mt-3 text-sm font-bold text-[#131722] dark:text-white">
+                  <h2 className="mt-3 text-sm font-bold text-[#121212] dark:text-white">
                     Backtest a Strategy
                   </h2>
-                  <p className="mt-1 text-xs text-[#787b86] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#7a7a82] leading-relaxed">
                     Run your Pine Script v6 strategy automatically across one or multiple pairs to
                     compare net profit, drawdown, win rate, Sharpe ratio, and equity curves.
                   </p>
@@ -690,21 +690,21 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 <button
                   type="button"
                   onClick={() => openCreateForm('manual')}
-                  className="group text-left p-5 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] hover:border-[#089981] transition-colors cursor-pointer"
+                  className="group text-left p-5 rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] hover:border-[#0fa981] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="w-9 h-9 rounded-md bg-[#089981]/15 text-[#089981] flex items-center justify-center">
+                    <div className="w-9 h-9 rounded-md bg-[#0fa981]/15 text-[#0fa981] flex items-center justify-center">
                       <Hand className="w-5 h-5" />
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#089981] group-hover:bg-[#077d69] rounded">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-[#0fa981] group-hover:bg-[#077d69] rounded">
                       <Plus className="w-3.5 h-3.5" />
                       Create
                     </span>
                   </div>
-                  <h2 className="mt-3 text-sm font-bold text-[#131722] dark:text-white">
+                  <h2 className="mt-3 text-sm font-bold text-[#121212] dark:text-white">
                     Manual Paper Trading
                   </h2>
-                  <p className="mt-1 text-xs text-[#787b86] leading-relaxed">
+                  <p className="mt-1 text-xs text-[#7a7a82] leading-relaxed">
                     Test your strategy manually like real paper trading. Replay candles bar by bar,
                     place Long/Short orders with SL/TP, track live P&amp;L, and save your journal.
                   </p>
@@ -716,29 +716,29 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
             {creatingMode && (
               <form
                 onSubmit={handleCreateWorkspace}
-                className="p-5 rounded-lg border border-[#2962ff]/40 bg-[#f8f9fd] dark:bg-[#1e222d] space-y-4"
+                className="p-5 rounded-lg border border-[#2962ff]/40 bg-[#f4f4f6] dark:bg-[#18181a] space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     {creatingMode === 'manual' ? (
-                      <Hand className="w-4 h-4 text-[#089981]" />
+                      <Hand className="w-4 h-4 text-[#0fa981]" />
                     ) : (
                       <BarChart2 className="w-4 h-4 text-[#2962ff]" />
                     )}
-                    <h2 className="text-sm font-bold text-[#131722] dark:text-white">
+                    <h2 className="text-sm font-bold text-[#121212] dark:text-white">
                       {creatingMode === 'manual'
                         ? 'New Manual Paper Trading Workspace'
                         : 'New Strategy Backtest Workspace'}
                     </h2>
                   </div>
-                  <div className="inline-flex items-center p-0.5 rounded bg-[#e0e3eb]/70 dark:bg-[#131722]">
+                  <div className="inline-flex items-center p-0.5 rounded bg-[#e4e4e7]/70 dark:bg-[#121212]">
                     <button
                       type="button"
                       onClick={() => setCreatingMode('auto')}
                       className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
                         creatingMode === 'auto'
-                          ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                          : 'text-[#787b86]'
+                          ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white'
+                          : 'text-[#7a7a82]'
                       }`}
                     >
                       Strategy Backtest
@@ -748,8 +748,8 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                       onClick={() => setCreatingMode('manual')}
                       className={`px-2.5 py-1 text-xs font-medium rounded cursor-pointer ${
                         creatingMode === 'manual'
-                          ? 'bg-white dark:bg-[#2a2e39] text-[#089981]'
-                          : 'text-[#787b86]'
+                          ? 'bg-white dark:bg-[#262629] text-[#0fa981]'
+                          : 'text-[#7a7a82]'
                       }`}
                     >
                       Paper Trading
@@ -759,7 +759,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                   <label className="sm:col-span-2 flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">Workspace Name</span>
+                    <span className="text-[11px] font-medium text-[#7a7a82]">Workspace Name</span>
                     <input
                       type="text"
                       autoFocus
@@ -770,16 +770,16 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                           ? 'e.g. BTC Breakout Paper Test'
                           : 'e.g. Trend Strategy Multi-Pair'
                       }
-                      className="px-2.5 py-1.5 bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2.5 py-1.5 bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">Exchange</span>
+                    <span className="text-[11px] font-medium text-[#7a7a82]">Exchange</span>
                     <select
                       value={draftExchange}
                       onChange={(e) => setDraftExchange(e.target.value as CcxtExchangeId)}
-                      className="px-2 py-1.5 bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2 py-1.5 bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     >
                       {CCXT_EXCHANGES.map((ex) => (
                         <option key={ex.id} value={ex.id}>
@@ -790,11 +790,11 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">Timeframe</span>
+                    <span className="text-[11px] font-medium text-[#7a7a82]">Timeframe</span>
                     <select
                       value={draftTimeframe}
                       onChange={(e) => setDraftTimeframe(e.target.value as Timeframe)}
-                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     >
                       {TIMEFRAME_OPTIONS.map((tf) => (
                         <option key={tf.id} value={tf.id}>
@@ -805,13 +805,13 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                   </label>
 
                   <label className="sm:col-span-2 flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">
+                    <span className="text-[11px] font-medium text-[#7a7a82]">
                       Pine Script Strategy
                     </span>
                     <select
                       value={draftStrategyId}
                       onChange={(e) => setDraftStrategyId(e.target.value)}
-                      className="px-2 py-1.5 bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2 py-1.5 bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     >
                       {strategies.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -822,89 +822,89 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">Start Date (opt)</span>
+                    <span className="text-[11px] font-medium text-[#7a7a82]">Start Date (opt)</span>
                     <input
                       type="date"
                       value={draftStartDate}
                       onChange={(e) => setDraftStartDate(e.target.value)}
-                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
 
                   <label className="flex flex-col gap-1">
-                    <span className="text-[11px] font-medium text-[#787b86]">End Date (opt)</span>
+                    <span className="text-[11px] font-medium text-[#7a7a82]">End Date (opt)</span>
                     <input
                       type="date"
                       value={draftEndDate}
                       min={draftStartDate || undefined}
                       onChange={(e) => setDraftEndDate(e.target.value)}
-                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                      className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
                 </div>
 
                 {creatingMode === 'manual' ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs pt-1 border-t border-[#e0e3eb] dark:border-[#2a2e39]">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs pt-1 border-t border-[#e4e4e7] dark:border-[#262629]">
                     <label className="col-span-2 sm:col-span-1 flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#787b86]">Pair</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Pair</span>
                       <input
                         type="text"
                         list="create-pair-presets"
                         value={draftSinglePair}
                         onChange={(e) => setDraftSinglePair(e.target.value.toUpperCase())}
                         placeholder="BTC/USDT"
-                        className="px-2 py-1.5 font-mono uppercase bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="px-2 py-1.5 font-mono uppercase bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#787b86]">Start Balance ($)</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Start Balance ($)</span>
                       <input
                         type="number"
                         min={100}
                         step={500}
                         value={draftCapital}
                         onChange={(e) => setDraftCapital(Number(e.target.value) || 10000)}
-                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#787b86]">Order Size (%)</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Order Size (%)</span>
                       <input
                         type="number"
                         min={1}
                         max={100}
                         value={draftSizePct}
                         onChange={(e) => setDraftSizePct(Number(e.target.value) || 25)}
-                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#787b86]">Default SL (%)</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Default SL (%)</span>
                       <input
                         type="number"
                         min={0}
                         step={0.5}
                         value={draftSlPct}
                         onChange={(e) => setDraftSlPct(Math.max(0, Number(e.target.value) || 0))}
-                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px] font-medium text-[#787b86]">Default TP (%)</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Default TP (%)</span>
                       <input
                         type="number"
                         min={0}
                         step={0.5}
                         value={draftTpPct}
                         onChange={(e) => setDraftTpPct(Math.max(0, Number(e.target.value) || 0))}
-                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="px-2 py-1.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                   </div>
                 ) : (
-                  <div className="space-y-2 pt-2 border-t border-[#e0e3eb] dark:border-[#2a2e39]">
+                  <div className="space-y-2 pt-2 border-t border-[#e4e4e7] dark:border-[#262629]">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[11px] font-medium text-[#787b86]">Pairs:</span>
+                      <span className="text-[11px] font-medium text-[#7a7a82]">Pairs:</span>
                       <input
                         type="text"
                         list="create-pair-presets"
@@ -917,22 +917,22 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                           }
                         }}
                         placeholder="Add pair (e.g. SOL/USDT)"
-                        className="w-44 px-2 py-1 text-xs font-mono uppercase bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                        className="w-44 px-2 py-1 text-xs font-mono uppercase bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                       />
                       <button
                         type="button"
                         onClick={() => addDraftPair(draftPairInput)}
-                        className="px-2 py-1 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] hover:border-[#2962ff] cursor-pointer"
+                        className="px-2 py-1 text-xs font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] hover:border-[#2962ff] cursor-pointer"
                       >
                         Add
                       </button>
-                      <div className="flex items-center gap-1 border-l border-[#e0e3eb] dark:border-[#2a2e39] pl-2">
+                      <div className="flex items-center gap-1 border-l border-[#e4e4e7] dark:border-[#262629] pl-2">
                         {PAIR_PACKS.map((pack) => (
                           <button
                             key={pack.label}
                             type="button"
                             onClick={() => setDraftPairs(pack.pairs)}
-                            className="px-2 py-1 text-[11px] rounded bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                            className="px-2 py-1 text-[11px] rounded bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
                           >
                             {pack.label}
                           </button>
@@ -943,13 +943,13 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                       {draftPairs.map((sym) => (
                         <span
                           key={sym}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] text-[11px] font-mono font-semibold"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] text-[11px] font-mono font-semibold"
                         >
                           {sym}
                           <button
                             type="button"
                             onClick={() => setDraftPairs((prev) => prev.filter((p) => p !== sym))}
-                            className="text-[#787b86] hover:text-[#f23645] cursor-pointer"
+                            className="text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -971,7 +971,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={() => setCreatingMode(null)}
-                    className="px-3 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -979,7 +979,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                     type="submit"
                     className={`px-4 py-1.5 text-xs font-semibold text-white rounded cursor-pointer ${
                       creatingMode === 'manual'
-                        ? 'bg-[#089981] hover:bg-[#077d69]'
+                        ? 'bg-[#0fa981] hover:bg-[#077d69]'
                         : 'bg-[#2962ff] hover:bg-[#1e53e5]'
                     }`}
                   >
@@ -994,11 +994,11 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
             {/* Saved Workspaces List */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-[#787b86]">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#7a7a82]">
                   Saved Workspaces ({savedWorkspaces.length})
                 </h3>
                 {savedWorkspaces.length > 0 && (
-                  <div className="inline-flex items-center gap-3 text-xs border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+                  <div className="inline-flex items-center gap-3 text-xs border-b border-[#e4e4e7] dark:border-[#262629]">
                     {(
                       [
                         { id: 'all', label: 'All' },
@@ -1012,8 +1012,8 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                         onClick={() => setHubFilter(tab.id)}
                         className={`pb-1.5 font-medium transition-colors cursor-pointer border-b-2 -mb-px ${
                           hubFilter === tab.id
-                            ? 'border-[#2962ff] text-[#131722] dark:text-white'
-                            : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                            ? 'border-[#2962ff] text-[#121212] dark:text-white'
+                            : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                         }`}
                       >
                         {tab.label}
@@ -1024,7 +1024,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               </div>
 
               {filteredWorkspaces.length === 0 ? (
-                <div className="p-8 rounded-lg border border-dashed border-[#e0e3eb] dark:border-[#2a2e39] text-center text-xs text-[#787b86]">
+                <div className="p-8 rounded-lg border border-dashed border-[#e4e4e7] dark:border-[#262629] text-center text-xs text-[#7a7a82]">
                   {savedWorkspaces.length === 0
                     ? 'No saved workspaces yet. Pick Backtest a Strategy or Manual Paper Trading above to create your first workspace.'
                     : 'No saved workspaces match this filter.'}
@@ -1048,37 +1048,37 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                           setActiveWorkspaceId(ws.id);
                           setRows([]);
                         }}
-                        className="p-4 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d]/70 hover:border-[#2962ff] transition-colors cursor-pointer flex flex-col gap-2"
+                        className="p-4 rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a]/70 hover:border-[#2962ff] transition-colors cursor-pointer flex flex-col gap-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-bold text-[#131722] dark:text-white truncate">
+                              <span className="text-sm font-bold text-[#121212] dark:text-white truncate">
                                 {ws.name}
                               </span>
                               <span
                                 className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                                   isPaper
-                                    ? 'bg-[#089981]/15 text-[#089981]'
+                                    ? 'bg-[#0fa981]/15 text-[#0fa981]'
                                     : 'bg-[#2962ff]/12 text-[#2962ff] dark:text-[#5b8cff]'
                                 }`}
                               >
                                 {isPaper ? 'Paper Trading' : 'Backtest'}
                               </span>
                             </div>
-                            <div className="mt-1 text-[11px] text-[#787b86] font-mono">
+                            <div className="mt-1 text-[11px] text-[#7a7a82] font-mono">
                               {ws.exchange.toUpperCase()} · {ws.timeframe} · {stratName}
                             </div>
                           </div>
-                          <span className="text-[10px] text-[#787b86] whitespace-nowrap shrink-0">
+                          <span className="text-[10px] text-[#7a7a82] whitespace-nowrap shrink-0">
                             {formatRelativeTime(ws.updatedAt)}
                           </span>
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono pt-1 border-t border-[#e0e3eb]/60 dark:border-[#2a2e39]/60">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono pt-1 border-t border-[#e4e4e7]/60 dark:border-[#262629]/60">
                           {isPaper ? (
-                            <div className="flex items-center gap-3 text-[#787b86]">
-                              <span className="font-semibold text-[#131722] dark:text-[#d1d4dc]">
+                            <div className="flex items-center gap-3 text-[#7a7a82]">
+                              <span className="font-semibold text-[#121212] dark:text-[#e4e4e7]">
                                 {ws.manual.symbol || ws.pairs[0]}
                               </span>
                               <span>Bal {formatCurrency(ws.manual.initialCapital, true)}</span>
@@ -1090,8 +1090,8 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                 <span
                                   className={
                                     totalNet >= 0
-                                      ? 'text-[#089981] font-semibold'
-                                      : 'text-[#f23645] font-semibold'
+                                      ? 'text-[#0fa981] font-semibold'
+                                      : 'text-[#e53945] font-semibold'
                                   }
                                 >
                                   {formatSignedCurrency(totalNet, true)} ({winRate.toFixed(0)}%)
@@ -1099,9 +1099,9 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                               )}
                             </div>
                           ) : (
-                            <div className="text-[#787b86] truncate">
+                            <div className="text-[#7a7a82] truncate">
                               {ws.pairs.length} pair{ws.pairs.length === 1 ? '' : 's'}:{' '}
-                              <span className="text-[#131722] dark:text-[#d1d4dc]">
+                              <span className="text-[#121212] dark:text-[#e4e4e7]">
                                 {ws.pairs.slice(0, 4).join(', ')}
                                 {ws.pairs.length > 4 ? ` +${ws.pairs.length - 4}` : ''}
                               </span>
@@ -1116,7 +1116,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                               type="button"
                               onClick={() => handleDuplicateWorkspace(ws)}
                               title="Duplicate workspace"
-                              className="p-1 text-[#787b86] hover:text-[#131722] dark:hover:text-white rounded hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] cursor-pointer"
+                              className="p-1 text-[#7a7a82] hover:text-[#121212] dark:hover:text-white rounded hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] cursor-pointer"
                             >
                               <Copy className="w-3.5 h-3.5" />
                             </button>
@@ -1125,14 +1125,14 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteWorkspace(ws.id)}
-                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#f23645] rounded cursor-pointer"
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
                                 >
                                   Delete
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTargetId(null)}
-                                  className="px-1 py-0.5 text-[10px] text-[#787b86] cursor-pointer"
+                                  className="px-1 py-0.5 text-[10px] text-[#7a7a82] cursor-pointer"
                                 >
                                   No
                                 </button>
@@ -1142,7 +1142,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                 type="button"
                                 onClick={() => setDeleteTargetId(ws.id)}
                                 title="Delete workspace"
-                                className="p-1 text-[#787b86] hover:text-[#f23645] rounded hover:bg-[#f23645]/10 cursor-pointer"
+                                className="p-1 text-[#7a7a82] hover:text-[#e53945] rounded hover:bg-[#e53945]/10 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -1155,7 +1155,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                               }}
                               className={`ml-1 px-2.5 py-1 text-[11px] font-sans font-semibold text-white rounded cursor-pointer ${
                                 isPaper
-                                  ? 'bg-[#089981] hover:bg-[#077d69]'
+                                  ? 'bg-[#0fa981] hover:bg-[#077d69]'
                                   : 'bg-[#2962ff] hover:bg-[#1e53e5]'
                               }`}
                             >
@@ -1181,9 +1181,9 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
   const isPaperMode = activeWorkspace.mode === 'manual';
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col bg-white dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] overflow-hidden">
       {/* Opened Workspace Top Bar */}
-      <div className="px-3.5 py-2 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="px-3.5 py-2 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -1192,7 +1192,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               setRunning(false);
               setActiveWorkspaceId(null);
             }}
-            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Workspaces</span>
@@ -1205,13 +1205,13 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               updateActiveWorkspace((ws) => ({ ...ws, name: e.target.value }))
             }
             aria-label="Workspace name"
-            className="w-44 sm:w-56 px-2 py-1 text-xs font-bold bg-transparent border border-transparent hover:border-[#e0e3eb] dark:hover:border-[#2a2e39] focus:bg-white dark:focus:bg-[#131722] focus:border-[#2962ff] rounded focus:outline-none text-[#131722] dark:text-white"
+            className="w-44 sm:w-56 px-2 py-1 text-xs font-bold bg-transparent border border-transparent hover:border-[#e4e4e7] dark:hover:border-[#262629] focus:bg-white dark:focus:bg-[#121212] focus:border-[#2962ff] rounded focus:outline-none text-[#121212] dark:text-white"
           />
 
           <span
             className={`text-[10px] font-semibold px-1.5 py-0.5 rounded whitespace-nowrap ${
               isPaperMode
-                ? 'bg-[#089981]/15 text-[#089981]'
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'bg-[#2962ff]/12 text-[#2962ff] dark:text-[#5b8cff]'
             }`}
           >
@@ -1225,14 +1225,14 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               flashFeedback('Saved');
             }}
             title="Save workspace"
-            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Save</span>
           </button>
 
           {saveFeedback && (
-            <span className="text-[11px] font-medium text-[#089981]">{saveFeedback}</span>
+            <span className="text-[11px] font-medium text-[#0fa981]">{saveFeedback}</span>
           )}
         </div>
 
@@ -1246,7 +1246,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               }))
             }
             aria-label="Workspace exchange"
-            className="px-2 py-1 text-xs font-medium bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
+            className="px-2 py-1 text-xs font-medium bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
           >
             {CCXT_EXCHANGES.map((ex) => (
               <option key={ex.id} value={ex.id}>
@@ -1264,7 +1264,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               }))
             }
             aria-label="Workspace timeframe"
-            className="px-2 py-1 text-xs font-mono font-medium bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
+            className="px-2 py-1 text-xs font-mono font-medium bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
           >
             {TIMEFRAME_OPTIONS.map((tf) => (
               <option key={tf.id} value={tf.id}>
@@ -1279,7 +1279,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               updateActiveWorkspace((ws) => ({ ...ws, strategyId: e.target.value }))
             }
             aria-label="Workspace strategy"
-            className="max-w-[180px] px-2 py-1 text-xs font-medium bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
+            className="max-w-[180px] px-2 py-1 text-xs font-medium bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff] cursor-pointer"
           >
             {strategies.map((s) => (
               <option key={s.id} value={s.id}>
@@ -1296,9 +1296,9 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 updateActiveWorkspace((ws) => ({ ...ws, startDate: e.target.value }))
               }
               aria-label="Workspace start date"
-              className="px-1.5 py-1 text-[11px] font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded cursor-pointer"
+              className="px-1.5 py-1 text-[11px] font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded cursor-pointer"
             />
-            <span className="text-[#787b86]">→</span>
+            <span className="text-[#7a7a82]">→</span>
             <input
               type="date"
               value={activeWorkspace.endDate}
@@ -1307,7 +1307,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 updateActiveWorkspace((ws) => ({ ...ws, endDate: e.target.value }))
               }
               aria-label="Workspace end date"
-              className="px-1.5 py-1 text-[11px] font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded cursor-pointer"
+              className="px-1.5 py-1 text-[11px] font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded cursor-pointer"
             />
           </div>
 
@@ -1328,7 +1328,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 onClick={() => {
                   cancelRef.current = true;
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#f23645] hover:bg-[#d32f3f] rounded whitespace-nowrap cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#e53945] hover:bg-[#d32f3f] rounded whitespace-nowrap cursor-pointer"
               >
                 <Square className="w-3 h-3 fill-current" />
                 <span>
@@ -1341,7 +1341,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV</span>
@@ -1352,7 +1352,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
             type="button"
             onClick={onClose}
             title="Back to Superchart"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/70 dark:hover:bg-[#262629] rounded cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span className="hidden sm:inline">Chart</span>
@@ -1383,7 +1383,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
       ) : (
         <>
           {/* Pair Picker & Presets Row */}
-          <div className="px-4 py-2.5 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex flex-wrap items-center gap-2 shrink-0">
+          <div className="px-4 py-2.5 border-b border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] flex flex-wrap items-center gap-2 shrink-0">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -1398,7 +1398,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 onChange={(e) => setPairDraft(e.target.value.toUpperCase())}
                 placeholder="Add pair (e.g. PEPE/USDT)"
                 aria-label="Add trading pair to workspace"
-                className="w-44 px-2.5 py-1 text-xs font-mono uppercase bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                className="w-44 px-2.5 py-1 text-xs font-mono uppercase bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
               />
               <datalist id="workspace-pair-presets">
                 {TICKER_PRESETS.map((t) => (
@@ -1409,14 +1409,14 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               </datalist>
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#1e222d] hover:bg-[#e0e3eb] dark:hover:bg-[#2a2e39] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] hover:bg-[#e4e4e7] dark:hover:bg-[#262629] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add</span>
               </button>
             </form>
 
-            <div className="flex items-center gap-1 border-l border-[#e0e3eb] dark:border-[#2a2e39] pl-2">
+            <div className="flex items-center gap-1 border-l border-[#e4e4e7] dark:border-[#262629] pl-2">
               {PAIR_PACKS.map((pack) => (
                 <button
                   key={pack.label}
@@ -1424,7 +1424,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                   onClick={() =>
                     updateActiveWorkspace((ws) => ({ ...ws, pairs: pack.pairs }))
                   }
-                  className="px-2 py-1 text-[11px] font-medium rounded bg-[#f0f3fa] dark:bg-[#1e222d] text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb] dark:hover:bg-[#2a2e39] cursor-pointer whitespace-nowrap"
+                  className="px-2 py-1 text-[11px] font-medium rounded bg-[#f4f4f6] dark:bg-[#18181a] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7] dark:hover:bg-[#262629] cursor-pointer whitespace-nowrap"
                 >
                   {pack.label}
                 </button>
@@ -1435,14 +1435,14 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               {activeWorkspace.pairs.map((sym) => (
                 <span
                   key={sym}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] text-[11px] font-mono font-semibold"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] text-[11px] font-mono font-semibold"
                 >
                   <span>{sym}</span>
                   <button
                     type="button"
                     onClick={() => removeActivePair(sym)}
                     title={`Remove ${sym}`}
-                    className="text-[#787b86] hover:text-[#f23645] cursor-pointer"
+                    className="text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -1463,20 +1463,20 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
 
           {/* KPI Summary Strip */}
           {summary && (
-            <div className="grid grid-cols-2 sm:grid-cols-5 divide-x divide-y sm:divide-y-0 divide-[#e0e3eb] dark:divide-[#2a2e39] border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd]/60 dark:bg-[#1e222d]/40 shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-5 divide-x divide-y sm:divide-y-0 divide-[#e4e4e7] dark:divide-[#262629] border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6]/60 dark:bg-[#18181a]/40 shrink-0">
               <div className="px-4 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#787b86]">Pairs Tested</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#7a7a82]">Pairs Tested</div>
                 <div className="text-sm font-mono font-bold mt-0.5">{validRows.length}</div>
               </div>
               <div className="px-4 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#787b86]">Best Pair</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#7a7a82]">Best Pair</div>
                 <div className="text-sm font-mono font-bold mt-0.5 flex items-center gap-1.5">
                   <span>{summary.best.symbol}</span>
                   <span
                     className={
                       summary.best.result.metrics.netProfitPct >= 0
-                        ? 'text-[#089981]'
-                        : 'text-[#f23645]'
+                        ? 'text-[#0fa981]'
+                        : 'text-[#e53945]'
                     }
                   >
                     {formatPct(summary.best.result.metrics.netProfitPct, 1, true)}
@@ -1484,21 +1484,21 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                 </div>
               </div>
               <div className="px-4 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#787b86]">Avg Return</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#7a7a82]">Avg Return</div>
                 <div
                   className={`text-sm font-mono font-bold mt-0.5 ${
-                    summary.avgReturn >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
+                    summary.avgReturn >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                   }`}
                 >
                   {formatPct(summary.avgReturn, 2, true)}
                 </div>
               </div>
               <div className="px-4 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#787b86]">Avg Sharpe</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#7a7a82]">Avg Sharpe</div>
                 <div className="text-sm font-mono font-bold mt-0.5">{summary.avgSharpe.toFixed(2)}</div>
               </div>
               <div className="px-4 py-2.5">
-                <div className="text-[10px] uppercase tracking-wider text-[#787b86]">Profitable</div>
+                <div className="text-[10px] uppercase tracking-wider text-[#7a7a82]">Profitable</div>
                 <div className="text-sm font-mono font-bold mt-0.5">
                   {summary.profitableCount}/{validRows.length} pairs
                 </div>
@@ -1510,11 +1510,11 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
           <div className="flex-1 min-h-0 overflow-auto">
             {rows.length === 0 && !running ? (
               <div className="h-full min-h-[260px] flex flex-col items-center justify-center p-8 text-center">
-                <BarChart2 className="w-8 h-8 text-[#787b86]/60 mb-3" />
-                <h2 className="text-sm font-semibold text-[#131722] dark:text-white">
+                <BarChart2 className="w-8 h-8 text-[#7a7a82]/60 mb-3" />
+                <h2 className="text-sm font-semibold text-[#121212] dark:text-white">
                   Ready to backtest {activeWorkspace.pairs.length} pairs
                 </h2>
-                <p className="text-xs text-[#787b86] max-w-md mt-1 mb-4">
+                <p className="text-xs text-[#7a7a82] max-w-md mt-1 mb-4">
                   Click Run to test your strategy across all selected pairs, compare equity curves,
                   or launch any pair directly into a Manual Paper Trading workspace.
                 </p>
@@ -1530,7 +1530,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
               </div>
             ) : (
               <table className="w-full text-left border-collapse text-xs">
-                <thead className="sticky top-0 z-10 bg-[#f8f9fd] dark:bg-[#1e222d] border-b border-[#e0e3eb] dark:border-[#2a2e39] text-[11px] text-[#787b86]">
+                <thead className="sticky top-0 z-10 bg-[#f4f4f6] dark:bg-[#18181a] border-b border-[#e4e4e7] dark:border-[#262629] text-[11px] text-[#7a7a82]">
                   <tr>
                     <SortTh label="Pair" k="symbol" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
                     <th className="py-2 px-3 font-medium whitespace-nowrap">Equity Curve</th>
@@ -1545,7 +1545,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                     <th className="py-2 px-3 font-medium text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#e0e3eb]/70 dark:divide-[#2a2e39]/70 font-mono tabular-nums">
+                <tbody className="divide-y divide-[#e4e4e7]/70 dark:divide-[#262629]/70 font-mono tabular-nums">
                   {sortedRows.map((row) => {
                     const m = row.result.metrics;
                     const equityValues = row.result.equityCurve.map((pt) => pt.equity);
@@ -1570,19 +1570,19 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                         className={`transition-colors ${
                           row.error
                             ? 'opacity-60'
-                            : 'hover:bg-[#f0f3fa] dark:hover:bg-[#1e222d]/80 cursor-pointer'
+                            : 'hover:bg-[#f4f4f6] dark:hover:bg-[#18181a]/80 cursor-pointer'
                         }`}
                       >
                         <td className="py-2.5 px-3 font-sans">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-[#131722] dark:text-white">
+                            <span className="font-mono font-bold text-[#121212] dark:text-white">
                               {row.symbol}
                             </span>
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#f0f3fa] dark:bg-[#2a2e39] text-[#787b86] uppercase">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#f4f4f6] dark:bg-[#262629] text-[#7a7a82] uppercase">
                               {row.source}
                             </span>
                           </div>
-                          <div className="text-[10px] font-mono text-[#787b86] mt-0.5">
+                          <div className="text-[10px] font-mono text-[#7a7a82] mt-0.5">
                             {row.error ? row.error : `${row.barsCount} bars · ${row.dateSpan}`}
                           </div>
                         </td>
@@ -1595,7 +1595,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right font-semibold ${
-                            m.netProfit >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
+                            m.netProfit >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                           }`}
                         >
                           {!row.error ? (
@@ -1609,25 +1609,25 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                             '—'
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#787b86]">
+                        <td className="py-2.5 px-3 text-right text-[#7a7a82]">
                           {!row.error ? formatPct(m.buyHoldReturnPct, 1, true) : '—'}
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right font-medium ${
-                            m.alphaPct >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
+                            m.alphaPct >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                           }`}
                         >
                           {!row.error ? formatPct(m.alphaPct, 1, true) : '—'}
                         </td>
-                        <td className="py-2.5 px-3 text-right text-[#f23645]">
+                        <td className="py-2.5 px-3 text-right text-[#e53945]">
                           {!row.error ? formatPct(-m.maxDrawdownPct, 2) : '—'}
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right font-semibold ${
                             m.sharpeRatio >= 1
-                              ? 'text-[#089981]'
+                              ? 'text-[#0fa981]'
                               : m.sharpeRatio < 0
-                                ? 'text-[#f23645]'
+                                ? 'text-[#e53945]'
                                 : ''
                           }`}
                         >
@@ -1650,7 +1650,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                   launchPaperTradingForPair(row.symbol, activeWorkspace);
                                 }}
                                 title={`Start Paper Trading ${row.symbol}`}
-                                className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium rounded text-[#089981] hover:bg-[#089981]/10 cursor-pointer whitespace-nowrap"
+                                className="inline-flex items-center gap-1 px-1.5 py-1 text-[11px] font-medium rounded text-[#0fa981] hover:bg-[#0fa981]/10 cursor-pointer whitespace-nowrap"
                               >
                                 <Hand className="w-3 h-3" />
                                 <span>Paper Trade</span>
@@ -1671,7 +1671,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                   });
                                 }}
                                 title={`Open ${row.symbol} in Bar Replay`}
-                                className="p-1 rounded text-[#787b86] hover:text-[#2962ff] hover:bg-[#2962ff]/10 cursor-pointer"
+                                className="p-1 rounded text-[#7a7a82] hover:text-[#2962ff] hover:bg-[#2962ff]/10 cursor-pointer"
                               >
                                 <Rewind className="w-3.5 h-3.5" />
                               </button>
@@ -1689,7 +1689,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                     endDate: activeWorkspace.endDate,
                                   });
                                 }}
-                                className="px-2 py-1 text-[11px] font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer whitespace-nowrap"
+                                className="px-2 py-1 text-[11px] font-medium rounded border border-[#e4e4e7] dark:border-[#262629] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer whitespace-nowrap"
                               >
                                 Open
                               </button>
@@ -1730,7 +1730,7 @@ function SortTh({
       <button
         type="button"
         onClick={() => onSort(k)}
-        className={`inline-flex items-center gap-1 cursor-pointer hover:text-[#131722] dark:hover:text-white ${
+        className={`inline-flex items-center gap-1 cursor-pointer hover:text-[#121212] dark:hover:text-white ${
           active ? 'text-[#2962ff] dark:text-[#5b8cff]' : ''
         }`}
       >

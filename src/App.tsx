@@ -29,6 +29,13 @@ import {
   Plus,
   Search,
   Settings,
+  Undo2,
+  Redo2,
+  CandlestickChart,
+  LineChart,
+  Layers,
+  Activity,
+  TrendingUp,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -98,10 +105,15 @@ import {
 import { PineEditor } from './components/PineEditor';
 import { StrategyTester } from './components/StrategyTester';
 import { WatchlistRail } from './components/WatchlistRail';
-import { DrawingRail } from './components/DrawingRail';
+import {
+  DEFAULT_FAVORITE_TOOLS,
+  DRAWING_TOOL_MAP,
+  DrawingRail,
+} from './components/DrawingRail';
 import { PairWorkspace } from './components/PairWorkspace';
 import { LivePaperTicket } from './components/LivePaperTicket';
 import { LivePaperDock } from './components/LivePaperDock';
+import { SymbolSearchModal, getSymbolBadgeStyle } from './components/SymbolSearchModal';
 import {
   closePaperPosition,
   createDefaultPaperAccount,
@@ -116,6 +128,34 @@ import {
 
 type StudioLayout = 'dock' | 'split' | 'chart' | 'editor';
 type DockTab = 'tester' | 'editor' | 'paper';
+
+interface ChartTab {
+  id: string;
+  symbol: string;
+  timeframe: Timeframe;
+  exchange: CcxtExchangeId;
+}
+
+const CHART_TABS_KEY = 'pinebench.tabs.v1';
+
+const DEFAULT_CHART_TABS: ChartTab[] = [
+  { id: 'tab-btc', symbol: 'BTC/USDT', timeframe: '15m', exchange: 'binance' },
+  { id: 'tab-eth', symbol: 'ETH/USDT', timeframe: '1h', exchange: 'binance' },
+];
+
+function loadChartTabs(): ChartTab[] {
+  try {
+    const raw = window.localStorage.getItem(CHART_TABS_KEY);
+    if (!raw) return DEFAULT_CHART_TABS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed.slice(0, 8) as ChartTab[];
+    }
+    return DEFAULT_CHART_TABS;
+  } catch {
+    return DEFAULT_CHART_TABS;
+  }
+}
 
 interface ToastMessage {
   kind: 'success' | 'error' | 'info';
@@ -135,14 +175,41 @@ function loadDrawingsMap(): Record<string, ChartDrawing[]> {
   }
 }
 
+const FAVORITE_TOOLS_STORAGE_KEY = 'pinebench.favoriteTools.v1';
+
+function loadFavoriteTools(): DrawingTool[] {
+  try {
+    const raw = window.localStorage.getItem(FAVORITE_TOOLS_STORAGE_KEY);
+    if (!raw) return DEFAULT_FAVORITE_TOOLS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_FAVORITE_TOOLS;
+    const valid = parsed.filter(
+      (id): id is DrawingTool =>
+        typeof id === 'string' && id !== 'crosshair' && id in DRAWING_TOOL_MAP
+    );
+    return Array.from(new Set(valid));
+  } catch {
+    return DEFAULT_FAVORITE_TOOLS;
+  }
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [layout, setLayout] = useState<StudioLayout>('dock');
   const [dockTab, setDockTab] = useState<DockTab>('tester');
-  const [dockHeight, setDockHeight] = useState<number>(300);
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
-  const [showWatchlist, setShowWatchlist] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  const [dockHeight, setDockHeight] = useState<number>(290);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
+  const [showWatchlist, setShowWatchlist] = useState<boolean>(false);
+  const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
+  const [favoriteTools, setFavoriteTools] = useState<DrawingTool[]>(() => loadFavoriteTools());
+  const [chartTabs, setChartTabs] = useState<ChartTab[]>(() => loadChartTabs());
+  const [activeTabId, setActiveTabId] = useState<string>(() => loadChartTabs()[0].id);
+  const [symbolSearchMode, setSymbolSearchMode] = useState<'switch' | 'new-tab' | null>(null);
+  const [showLayoutMenu, setShowLayoutMenu] = useState(false);
+  const layoutMenuRef = useRef<HTMLDivElement>(null);
+  const [activeQuickRange, setActiveQuickRange] = useState<string>('ALL');
+  const [utcClock, setUtcClock] = useState<string>(() =>
+    new Date().toISOString().slice(11, 19)
   );
 
   // Saved strategies (localStorage)
@@ -292,9 +359,24 @@ export default function App() {
     saveLivePaperAccount(paperAccount);
   }, [paperAccount]);
 
-  // Close Indicators & Timeframe dropdowns on outside click
   useEffect(() => {
-    if (!showIndicatorsMenu && !showTimeframeMenu) return;
+    try {
+      window.localStorage.setItem(CHART_TABS_KEY, JSON.stringify(chartTabs));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [chartTabs]);
+
+  // Live UTC footer clock
+  useEffect(() => {
+    const tick = () => setUtcClock(new Date().toISOString().slice(11, 19));
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Close Indicators, Timeframe & Layout dropdowns on outside click
+  useEffect(() => {
+    if (!showIndicatorsMenu && !showTimeframeMenu && !showLayoutMenu) return;
     const onDown = (e: MouseEvent) => {
       if (
         showIndicatorsMenu &&
@@ -310,10 +392,17 @@ export default function App() {
       ) {
         setShowTimeframeMenu(false);
       }
+      if (
+        showLayoutMenu &&
+        layoutMenuRef.current &&
+        !layoutMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowLayoutMenu(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [showIndicatorsMenu, showTimeframeMenu]);
+  }, [showIndicatorsMenu, showTimeframeMenu, showLayoutMenu]);
 
   // Keyboard Escape resets drawing tool; Cmd/Ctrl+Z & Cmd/Ctrl+Shift+Z undo/redo drawings
   useEffect(() => {
@@ -1385,6 +1474,31 @@ export default function App() {
   const canUndoDrawings = (undoStackRef.current[dataset.symbol]?.length ?? 0) > 0 && historyTick >= 0;
   const canRedoDrawings = (redoStackRef.current[dataset.symbol]?.length ?? 0) > 0 && historyTick >= 0;
 
+  const handleToggleFavoriteTool = useCallback((tool: DrawingTool) => {
+    if (tool === 'crosshair') return;
+    setFavoriteTools((prev) => {
+      const next = prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool];
+      try {
+        window.localStorage.setItem(FAVORITE_TOOLS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleResetFavoriteTools = useCallback(() => {
+    setFavoriteTools(DEFAULT_FAVORITE_TOOLS);
+    try {
+      window.localStorage.setItem(
+        FAVORITE_TOOLS_STORAGE_KEY,
+        JSON.stringify(DEFAULT_FAVORITE_TOOLS)
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const renderChartPane = () => (
     <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
       {/* TradingView Grouped Left Drawing Rail with Flyout Sub-Menus */}
@@ -1404,6 +1518,8 @@ export default function App() {
         drawingCount={symbolDrawings.length}
         symbol={dataset.symbol}
         onClearAll={handleClearDrawings}
+        favoriteTools={favoriteTools}
+        onToggleFavoriteTool={handleToggleFavoriteTool}
       />
 
       {/* Canvas Superchart */}
@@ -1463,17 +1579,23 @@ export default function App() {
           onClosePosition={handleCloseLivePaperPosition}
           chartSettings={chartSettings}
           onOpenChartSettings={() => setShowSettingsModal(true)}
+          exchangeLabel={exchangeDisplay}
+          chartType={chartType}
+          onSelectTool={setActiveTool}
+          favoriteTools={favoriteTools}
+          onToggleFavoriteTool={handleToggleFavoriteTool}
+          onResetFavoriteTools={handleResetFavoriteTools}
         />
 
         {/* Inline Bar Replay Control Bar with Date Picker & Scrubber */}
         {replayActive && (
-          <div className="px-3 py-1.5 bg-[#f8f9fd] dark:bg-[#1e222d] border-t border-[#e0e3eb] dark:border-[#2a2e39] flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 shrink-0">
+          <div className="px-3 py-1.5 bg-[#f4f4f6] dark:bg-[#18181a] border-t border-[#e4e4e7] dark:border-[#262629] flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 shrink-0">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-semibold text-[#2962ff] dark:text-[#5b8cff] whitespace-nowrap">
                 Bar Replay
               </span>
 
-              <label className="inline-flex items-center gap-1 text-[11px] text-[#787b86]">
+              <label className="inline-flex items-center gap-1 text-[11px] text-[#7a7a82]">
                 <Calendar className="w-3.5 h-3.5" />
                 <input
                   type="date"
@@ -1482,11 +1604,11 @@ export default function App() {
                   onChange={(e) => handleReplayJumpToDate(e.target.value)}
                   title="Jump replay to date"
                   aria-label="Jump replay to date"
-                  className="px-1.5 py-0.5 text-[11px] font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+                  className="px-1.5 py-0.5 text-[11px] font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
                 />
               </label>
 
-              <span className="font-mono tabular-nums text-[11px] text-[#787b86] whitespace-nowrap">
+              <span className="font-mono tabular-nums text-[11px] text-[#7a7a82] whitespace-nowrap">
                 {replayCurrentDate.length > 10 ? replayCurrentDate.slice(11) : ''}{' '}
                 ({visibleBars.length}/{backtestRangeBars.length})
               </span>
@@ -1517,7 +1639,7 @@ export default function App() {
                 }}
                 title="Restart replay from start date"
                 aria-label="Restart replay"
-                className="p-1 rounded text-[#787b86] hover:bg-[#e0e3eb] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+                className="p-1 rounded text-[#7a7a82] hover:bg-[#e4e4e7] dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-[#e4e4e7] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1530,7 +1652,7 @@ export default function App() {
                 }}
                 title="Step back 1 bar"
                 aria-label="Step back 1 bar"
-                className="p-1 rounded text-[#787b86] hover:bg-[#e0e3eb] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+                className="p-1 rounded text-[#7a7a82] hover:bg-[#e4e4e7] dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-[#e4e4e7] cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -1544,7 +1666,7 @@ export default function App() {
                   setReplayPlaying((p) => !p);
                 }}
                 title={replayPlaying ? 'Pause replay' : 'Play replay'}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-[#0fa981] hover:bg-[#0d9470] rounded-md cursor-pointer"
               >
                 {replayPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 fill-current" />}
                 <span>{replayPlaying ? 'Pause' : 'Play'}</span>
@@ -1558,12 +1680,12 @@ export default function App() {
                 }}
                 title="Step forward 1 bar"
                 aria-label="Step forward 1 bar"
-                className="p-1 rounded text-[#787b86] hover:bg-[#e0e3eb] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+                className="p-1 rounded text-[#7a7a82] hover:bg-[#e4e4e7] dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-[#e4e4e7] cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
 
-              <div className="flex items-center gap-0.5 ml-1 bg-[#e0e3eb]/70 dark:bg-[#131722] p-0.5 rounded">
+              <div className="flex items-center gap-0.5 ml-1 bg-[#e4e4e7]/70 dark:bg-[#121212] p-0.5 rounded">
                 {([1, 2, 5, 10] as Array<1 | 2 | 5 | 10>).map((spd) => (
                   <button
                     key={spd}
@@ -1571,8 +1693,8 @@ export default function App() {
                     onClick={() => setReplaySpeed(spd)}
                     className={`px-1.5 py-0.5 text-[11px] font-mono rounded cursor-pointer ${
                       replaySpeed === spd
-                        ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-[#d1d4dc]'
-                        : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+                        ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-[#e4e4e7]'
+                        : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-[#e4e4e7]'
                     }`}
                   >
                     {spd}x
@@ -1584,7 +1706,7 @@ export default function App() {
                 type="button"
                 onClick={toggleReplay}
                 title="Exit Bar Replay"
-                className="ml-1 inline-flex items-center gap-1 px-2 py-1 text-xs text-[#787b86] hover:text-[#f23645] rounded hover:bg-[#f23645]/10 cursor-pointer"
+                className="ml-1 inline-flex items-center gap-1 px-2 py-1 text-xs text-[#7a7a82] hover:text-[#e53945] rounded hover:bg-[#e53945]/10 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Exit</span>
@@ -1680,133 +1802,198 @@ export default function App() {
     />
   );
 
+  const handleSelectTab = (tab: ChartTab) => {
+    setActiveTabId(tab.id);
+    setExchange(tab.exchange);
+    setIntervalState(tab.timeframe);
+    setSymbolInput(tab.symbol);
+    setShowWorkspace(false);
+    setActiveQuickRange('ALL');
+    void loadSymbol(tab.symbol, tab.timeframe, range, tab.exchange);
+  };
+
+  const handleCloseTab = (tabId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (chartTabs.length <= 1) return;
+    const idx = chartTabs.findIndex((t) => t.id === tabId);
+    const next = chartTabs.filter((t) => t.id !== tabId);
+    setChartTabs(next);
+    if (activeTabId === tabId) {
+      const fallback = next[Math.max(0, idx - 1)] ?? next[0];
+      handleSelectTab(fallback);
+    }
+  };
+
+  const handleSymbolSearchSelect = (sym: string, exId: CcxtExchangeId) => {
+    const clean = sym.trim().toUpperCase();
+    if (!clean) return;
+    setShowWorkspace(false);
+    setExchange(exId);
+    setSymbolInput(clean);
+    setActiveQuickRange('ALL');
+    if (symbolSearchMode === 'new-tab') {
+      const newTab: ChartTab = {
+        id: `tab-${Date.now()}`,
+        symbol: clean,
+        timeframe: interval,
+        exchange: exId,
+      };
+      setChartTabs((prev) => [...prev.slice(-6), newTab]);
+      setActiveTabId(newTab.id);
+    } else {
+      setChartTabs((prev) =>
+        prev.map((t) => (t.id === activeTabId ? { ...t, symbol: clean, exchange: exId } : t))
+      );
+    }
+    void loadSymbol(clean, interval, range, exId);
+  };
+
+  const handleSelectTimeframe = (tf: Timeframe) => {
+    setIntervalState(tf);
+    setShowTimeframeMenu(false);
+    setChartTabs((prev) =>
+      prev.map((t) => (t.id === activeTabId ? { ...t, timeframe: tf } : t))
+    );
+    void loadSymbol(symbolInput, tf, range, exchange);
+  };
+
+  const handleApplyQuickRange = (key: string) => {
+    setActiveQuickRange(key);
+    setFocusedTradeId(null);
+    setReplayPlaying(false);
+    if (key === 'ALL') {
+      setBacktestStartDate('');
+      setBacktestEndDate('');
+      if (!isCryptoPair(dataset.symbol)) {
+        setRange('5y');
+        void loadSymbol(dataset.symbol, dataset.interval, '5y', exchange);
+      }
+      return;
+    }
+    const now = new Date();
+    const lastBarDate =
+      dataset.bars.length > 0 ? new Date(`${dataset.bars[dataset.bars.length - 1].date.slice(0, 10)}T00:00:00Z`) : now;
+    const ref = Number.isFinite(lastBarDate.getTime()) ? lastBarDate : now;
+    const start = new Date(ref.getTime());
+    if (key === '1D') start.setUTCDate(start.getUTCDate() - 1);
+    else if (key === '7D') start.setUTCDate(start.getUTCDate() - 7);
+    else if (key === '1M') start.setUTCMonth(start.getUTCMonth() - 1);
+    else if (key === '3M') start.setUTCMonth(start.getUTCMonth() - 3);
+    else if (key === '6M') start.setUTCMonth(start.getUTCMonth() - 6);
+    else if (key === 'YTD') {
+      start.setUTCMonth(0);
+      start.setUTCDate(1);
+    } else if (key === '1Y') start.setUTCFullYear(start.getUTCFullYear() - 1);
+    else if (key === '5Y') start.setUTCFullYear(start.getUTCFullYear() - 5);
+    const startStr = start.toISOString().slice(0, 10);
+    setBacktestStartDate(startStr);
+    setBacktestEndDate('');
+    if (!isCryptoPair(dataset.symbol) && (key === '1Y' || key === '2Y' || key === '5Y')) {
+      const targetRng: DateRange = key === '5Y' ? '5y' : '1y';
+      setRange(targetRng);
+      void loadSymbol(dataset.symbol, dataset.interval, targetRng, exchange);
+    }
+  };
+
+  const handleToggleFullscreen = () => {
+    try {
+      if (!document.fullscreenElement) {
+        void document.documentElement.requestFullscreen?.();
+      } else {
+        void document.exitFullscreen?.();
+      }
+    } catch {
+      // ignore if iframe disallows fullscreen
+    }
+  };
+
+  const activeLayoutLabel =
+    showWorkspace
+      ? 'Workspace'
+      : layout === 'dock'
+        ? 'Layout'
+        : layout === 'split'
+          ? 'Split'
+          : layout === 'chart'
+            ? 'Chart'
+            : 'Editor';
+
   return (
-    <div className="h-screen flex flex-col bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] overflow-hidden">
-      {/* Unified TradingView Top Chart Toolbar */}
-      <header className="px-3 py-1.5 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Compact Brand Wordmark */}
-          <span className="text-sm font-bold tracking-tight text-[#131722] dark:text-white whitespace-nowrap shrink-0 pr-1.5 mr-0.5 border-r border-[#e0e3eb] dark:border-[#2a2e39]">
-            PineBench
-          </span>
+    <div className="h-screen flex flex-col bg-[#f4f4f6] dark:bg-[#121212] text-[#111113] dark:text-[#e8e8ec] overflow-hidden">
+      {/* Row 1: Browser-Style Multi-Chart Tab Bar */}
+      <div className="h-10 px-2.5 border-b border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex items-center justify-between gap-3 shrink-0 select-none">
+        <div className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar">
+          {/* Minimal geometric brand mark + PineBench wordmark */}
+          <div className="flex items-center gap-2 pr-2 shrink-0">
+            <span className="w-5 h-5 rounded-md bg-[#111113] dark:bg-white flex items-center justify-center shrink-0">
+              <svg viewBox="0 0 16 16" className="w-3 h-3 text-white dark:text-[#121212]" fill="currentColor" aria-hidden="true">
+                <path d="M8 2L14 13H10.6L8 8.2L5.4 13H2L8 2Z" />
+              </svg>
+            </span>
+            <span className="text-[#a1a1aa] dark:text-[#3f3f46] text-xs" aria-hidden="true">/</span>
+            <span className="text-sm font-semibold tracking-tight text-[#111113] dark:text-white whitespace-nowrap">
+              PineBench
+            </span>
+          </div>
 
-          {/* CCXT Exchange Selector */}
-          <select
-            value={exchange}
-            onChange={(e) => {
-              const nextEx = e.target.value as CcxtExchangeId;
-              setExchange(nextEx);
-              const nextSym = isCryptoPair(symbolInput) ? symbolInput : 'BTC/USDT';
-              setSymbolInput(nextSym);
-              loadSymbol(nextSym, interval, range, nextEx);
-            }}
-            aria-label="Select CCXT crypto exchange"
-            className="px-2 py-1 text-xs font-medium bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
-          >
-            {CCXT_EXCHANGES.map((ex) => (
-              <option key={ex.id} value={ex.id}>
-                {ex.name}
-              </option>
-            ))}
-          </select>
-
-          {/* Ticker Input */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              loadSymbol(symbolInput, interval, range, exchange);
-            }}
-            className="flex items-center"
-          >
-            <input
-              type="text"
-              value={symbolInput}
-              list="ticker-presets"
-              onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
-              aria-label="Market ticker or crypto pair"
-              placeholder="BTC/USDT"
-              className="w-28 px-2.5 py-1 text-xs font-mono font-semibold uppercase bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
-            />
-            <datalist id="ticker-presets">
-              {TICKER_PRESETS.map((t) => (
-                <option key={t.symbol} value={t.symbol}>
-                  {t.name}
-                </option>
-              ))}
-            </datalist>
-          </form>
-
-          {/* Quick Timeframes + Full 14-Timeframe Dropdown */}
-          <div ref={timeframeMenuRef} className="relative flex items-center gap-0.5 bg-[#f0f3fa] dark:bg-[#131722] p-0.5 rounded">
-            {TIMEFRAME_OPTIONS.filter((t) => t.quick).map((tf) => (
-              <button
-                key={tf.id}
-                type="button"
-                onClick={() => {
-                  setIntervalState(tf.id);
-                  loadSymbol(symbolInput, tf.id, range, exchange);
-                }}
-                className={`px-1.5 py-0.5 text-[11px] font-mono font-medium rounded transition-colors cursor-pointer ${
-                  interval === tf.id
-                    ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                    : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-                }`}
-              >
-                {tf.label}
-              </button>
-            ))}
-
-            {/* If selected timeframe is non-quick, display it prominently */}
-            {!TIMEFRAME_OPTIONS.find((t) => t.id === interval)?.quick && (
-              <span className="px-1.5 py-0.5 text-[11px] font-mono font-medium rounded bg-white dark:bg-[#2a2e39] text-[#2962ff] dark:text-[#5b8cff]">
-                {TIMEFRAME_OPTIONS.find((t) => t.id === interval)?.label ?? interval}
-              </span>
-            )}
+          {/* Open Chart Tabs */}
+          <div className="flex items-center gap-1 min-w-0">
+            {chartTabs.map((tab) => {
+              const isActive = tab.id === activeTabId && !showWorkspace;
+              const badge = getSymbolBadgeStyle(tab.symbol);
+              return (
+                <div
+                  key={tab.id}
+                  onClick={() => handleSelectTab(tab)}
+                  role="tab"
+                  aria-selected={isActive}
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') handleSelectTab(tab);
+                  }}
+                  className={`group flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-[#f4f4f6] dark:bg-[#222226] text-[#111113] dark:text-white border border-[#e4e4e7] dark:border-[#2f2f34]'
+                      : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6]/70 dark:hover:bg-[#1c1c20] hover:text-[#111113] dark:hover:text-[#e4e4e7] border border-transparent'
+                  }`}
+                >
+                  <span
+                    className="w-3.5 h-3.5 rounded-full inline-flex items-center justify-center text-[8px] font-bold text-white shrink-0"
+                    style={{ backgroundColor: badge.bg }}
+                    aria-hidden="true"
+                  >
+                    {badge.label}
+                  </span>
+                  <span className="font-medium tracking-tight">{tab.symbol}</span>
+                  <span className="text-[11px] text-[#71717a] font-mono">{tab.timeframe}</span>
+                  {chartTabs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleCloseTab(tab.id, e)}
+                      aria-label={`Close ${tab.symbol} tab`}
+                      className="ml-0.5 p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-black/10 dark:hover:bg-white/10 text-[#71717a] hover:text-[#111113] dark:hover:text-white transition-opacity cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
 
             <button
               type="button"
-              onClick={() => setShowTimeframeMenu((v) => !v)}
-              title="All timeframes"
-              aria-label="More timeframes"
-              className="px-1 py-0.5 text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc] rounded cursor-pointer"
+              onClick={() => setSymbolSearchMode('new-tab')}
+              title="Open new symbol tab"
+              aria-label="Open new symbol tab"
+              className="w-7 h-7 flex items-center justify-center rounded-lg text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors shrink-0 cursor-pointer"
             >
-              <ChevronDown className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
-
-            {showTimeframeMenu && (
-              <div className="absolute left-0 top-full mt-1 z-40 w-44 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1.5">
-                {(['Minutes', 'Hours', 'Days+'] as const).map((group) => (
-                  <div key={group} className="mb-1 last:mb-0">
-                    <div className="px-2.5 py-0.5 text-[10px] font-semibold text-[#787b86] uppercase tracking-wider">
-                      {group}
-                    </div>
-                    <div className="grid grid-cols-3 gap-0.5 px-1.5">
-                      {TIMEFRAME_OPTIONS.filter((t) => t.group === group).map((tf) => (
-                        <button
-                          key={tf.id}
-                          type="button"
-                          onClick={() => {
-                            setIntervalState(tf.id);
-                            setShowTimeframeMenu(false);
-                            loadSymbol(symbolInput, tf.id, range, exchange);
-                          }}
-                          className={`px-1.5 py-1 text-[11px] font-mono rounded text-center transition-colors cursor-pointer ${
-                            interval === tf.id
-                              ? 'bg-[#2962ff] text-white font-semibold'
-                              : 'text-[#131722] dark:text-[#d1d4dc] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
-                          }`}
-                        >
-                          {tf.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
+        </div>
 
-          {/* Live Tick Toggle */}
+        {/* Top-Right Compact Utilities */}
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -1824,129 +2011,163 @@ export default function App() {
                 void loadSymbol(dataset.symbol, dataset.interval, range, exchange);
               }
             }}
-            title={
+            title={isLiveActive ? 'Live feed active (click to pause)' : 'Resume live feed'}
+            className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
               isLiveActive
-                ? 'Live candle ticking active (2s polling) — click to pause'
-                : 'Jump to live CCXT candle ticking'
-            }
-            className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              isLiveActive
-                ? 'border-[#089981]/60 bg-[#089981]/10 text-[#089981]'
-                : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+                ? 'text-[#0fa981] hover:bg-[#0fa981]/10'
+                : 'text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226]'
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
             <span>{isLiveActive ? 'Live' : 'Paused'}</span>
           </button>
 
-          {/* Range Control (only shown for equities / Yahoo Finance datasets) */}
-          {!isCryptoPair(dataset.symbol) && (
-            <div className="flex items-center gap-0.5 bg-[#f0f3fa] dark:bg-[#131722] p-0.5 rounded">
-              {(['6mo', '1y', '2y', '5y'] as DateRange[]).map((rng) => (
-                <button
-                  key={rng}
-                  type="button"
-                  onClick={() => {
-                    setRange(rng);
-                    loadSymbol(symbolInput, interval, rng, exchange);
-                  }}
-                  className={`px-2 py-0.5 text-[11px] font-mono font-medium rounded transition-colors cursor-pointer ${
-                    range === rng
-                      ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                      : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-                  }`}
-                >
-                  {rng.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+            className="w-7 h-7 flex items-center justify-center rounded-md text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+      </div>
 
-          {/* Strategy Preset Switcher + Quick Delete for custom scripts */}
-          <div className="flex items-center gap-1">
-            <select
-              value={activeStrategy.id}
-              onChange={(e) => {
-                setConfirmDeleteScriptId(null);
-                handleSelectStrategy(e.target.value);
-              }}
-              aria-label="Select Pine Script strategy"
-              className="max-w-[205px] px-2.5 py-1 text-xs font-medium bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+      {/* Row 2: Slim Secondary Chart Toolbar */}
+      <header className="h-11 px-3 border-b border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 min-w-0">
+          {/* Search Symbol Button */}
+          <button
+            type="button"
+            onClick={() => setSymbolSearchMode('switch')}
+            title="Search symbols & exchanges"
+            className="inline-flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Search className="w-3.5 h-3.5 text-[#71717a]" />
+            <span className="text-[13px] font-semibold tracking-tight text-[#111113] dark:text-white">
+              {dataset.symbol}
+            </span>
+          </button>
+
+          {/* Add / Compare Symbol Circle Button */}
+          <button
+            type="button"
+            onClick={() => setShowWorkspace((v) => !v)}
+            title="Compare pairs & open multi-pair workspace"
+            aria-label="Compare pairs"
+            className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ml-0.5 ${
+              showWorkspace
+                ? 'border-[#0fa981] text-[#0fa981] bg-[#0fa981]/10'
+                : 'border-[#d4d4d8] dark:border-[#3f3f46] text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:border-[#71717a]'
+            }`}
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1.5 shrink-0" />
+
+          {/* Timeframe Dropdown Button */}
+          <div ref={timeframeMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowTimeframeMenu((v) => !v)}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer whitespace-nowrap"
             >
-              {strategies.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-            {!activeStrategy.builtIn && (
-              confirmDeleteScriptId === `top:${activeStrategy.id}` ? (
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteStrategy(activeStrategy.id)}
-                    className="px-2 py-1 text-[10px] font-semibold text-white bg-[#f23645] hover:bg-[#d32f3f] rounded cursor-pointer whitespace-nowrap"
-                  >
-                    Delete
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteScriptId(null)}
-                    className="px-1 py-1 text-[10px] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
-                  >
-                    No
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteScriptId(`top:${activeStrategy.id}`)}
-                  title={`Delete "${activeStrategy.name}"`}
-                  aria-label={`Delete ${activeStrategy.name}`}
-                  className="p-1.5 text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 rounded transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )
+              <span className="font-mono">
+                {TIMEFRAME_OPTIONS.find((t) => t.id === interval)?.label ?? interval}
+              </span>
+              <ChevronDown className="w-3 h-3 text-[#71717a]" />
+            </button>
+
+            {showTimeframeMenu && (
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-48 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-2">
+                {(['Minutes', 'Hours', 'Days+'] as const).map((group) => (
+                  <div key={group} className="mb-1.5 last:mb-0">
+                    <div className="px-3 py-0.5 text-[10px] font-semibold text-[#71717a] uppercase tracking-wider">
+                      {group}
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 px-2">
+                      {TIMEFRAME_OPTIONS.filter((t) => t.group === group).map((tf) => (
+                        <button
+                          key={tf.id}
+                          type="button"
+                          onClick={() => handleSelectTimeframe(tf.id)}
+                          className={`px-1.5 py-1 text-[11px] font-mono rounded-md text-center transition-colors cursor-pointer ${
+                            interval === tf.id
+                              ? 'bg-[#0fa981] text-white font-semibold'
+                              : 'text-[#111113] dark:text-[#d4d4d8] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
+                          }`}
+                        >
+                          {tf.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
-          {/* Quick-Add Indicators Dropdown */}
-          <div ref={indicatorsMenuRef} className="relative">
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
+
+          {/* Chart Style Toggle (Candles / Line) */}
+          <button
+            type="button"
+            onClick={() => setChartType((t) => (t === 'candles' ? 'line' : 'candles'))}
+            title={chartType === 'candles' ? 'Switch to line chart' : 'Switch to candlestick chart'}
+            aria-label="Toggle chart style"
+            className="p-1.5 rounded-lg text-[#52525b] dark:text-[#d4d4d8] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white transition-colors shrink-0 cursor-pointer"
+          >
+            {chartType === 'candles' ? (
+              <CandlestickChart className="w-4 h-4" />
+            ) : (
+              <LineChart className="w-4 h-4" />
+            )}
+          </button>
+
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
+
+          {/* Indicators Dropdown (LuxAlgo Top 10 + Classic + Custom Pine Scripts) */}
+          <div ref={indicatorsMenuRef} className="relative shrink-0">
             <button
               type="button"
               onClick={() => setShowIndicatorsMenu((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                quickIndicators.length > 0 || showIndicatorsMenu
-                  ? 'border-[#2962ff]/60 bg-[#2962ff]/10 text-[#2962ff] dark:text-[#5b8cff]'
-                  : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39]'
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                showIndicatorsMenu
+                  ? 'bg-[#f4f4f6] dark:bg-[#242428] text-[#111113] dark:text-white'
+                  : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>
-                Indicators{quickIndicators.length > 0 ? ` (${quickIndicators.length})` : ''}
-              </span>
+              <TrendingUp className="w-3.5 h-3.5 text-[#71717a]" />
+              <span>Indicators</span>
+              {quickIndicators.length > 0 && (
+                <span className="text-[11px] font-mono text-[#0fa981]">
+                  {quickIndicators.length}
+                </span>
+              )}
+              <ChevronDown className="w-3 h-3 text-[#71717a]" />
             </button>
 
             {showIndicatorsMenu && (
-              <div className="absolute left-0 top-full mt-1 z-40 w-80 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1.5">
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-80 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-2">
                 {/* Search bar */}
-                <div className="px-2.5 pb-1.5 pt-0.5 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+                <div className="px-3 pb-2 border-b border-[#e4e4e7] dark:border-[#262629]">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#787b86] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-3.5 h-3.5 text-[#71717a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
                       value={indicatorSearch}
                       onChange={(e) => setIndicatorSearch(e.target.value)}
                       placeholder="Search indicators (SMC, FVG, EMA...)"
-                      className="w-full pl-7 pr-6 py-1 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] placeholder:text-[#787b86] focus:outline-none focus:border-[#2962ff]"
+                      className="w-full pl-8 pr-6 py-1.5 text-xs rounded-lg border border-[#e4e4e7] dark:border-[#2c2c30] bg-[#f4f4f6] dark:bg-[#121212] text-[#111113] dark:text-[#f0f0f2] placeholder:text-[#71717a] focus:outline-none focus:border-[#0fa981]"
                     />
                     {indicatorSearch && (
                       <button
                         type="button"
                         onClick={() => setIndicatorSearch('')}
                         aria-label="Clear indicator search"
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -1954,8 +2175,57 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Active Strategy Switcher inside Indicators Menu */}
+                <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] flex items-center gap-1.5">
+                  <select
+                    value={activeStrategy.id}
+                    onChange={(e) => {
+                      setConfirmDeleteScriptId(null);
+                      handleSelectStrategy(e.target.value);
+                    }}
+                    aria-label="Select Pine Script strategy"
+                    className="flex-1 min-w-0 px-2 py-1 text-xs font-medium bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#2c2c30] rounded-lg text-[#111113] dark:text-[#e4e4e7] focus:outline-none focus:border-[#0fa981] cursor-pointer"
+                  >
+                    {strategies.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  {!activeStrategy.builtIn && (
+                    confirmDeleteScriptId === `top:${activeStrategy.id}` ? (
+                      <div className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteStrategy(activeStrategy.id)}
+                          className="px-2 py-1 text-[10px] font-semibold text-white bg-[#e53945] rounded-md cursor-pointer"
+                        >
+                          Del
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteScriptId(null)}
+                          className="text-[10px] text-[#71717a] cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteScriptId(`top:${activeStrategy.id}`)}
+                        title={`Delete "${activeStrategy.name}"`}
+                        aria-label={`Delete ${activeStrategy.name}`}
+                        className="p-1 text-[#71717a] hover:text-[#e53945] hover:bg-[#e53945]/10 rounded-md cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )
+                  )}
+                </div>
+
                 {/* Grouped Catalog List */}
-                <div className="max-h-72 overflow-y-auto py-1">
+                <div className="max-h-64 overflow-y-auto py-1">
                   {(['LuxAlgo', 'Classic'] as const).map((group) => {
                     const q = indicatorSearch.trim().toLowerCase();
                     const items = INDICATOR_CATALOG.filter(
@@ -1970,19 +2240,19 @@ export default function App() {
                     if (items.length === 0) return null;
                     return (
                       <div key={group} className="mb-1 last:mb-0">
-                        <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                        <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
                           <span>{group === 'LuxAlgo' ? 'LuxAlgo Top 10' : 'Classic Indicators'}</span>
                           <span className="font-mono font-normal">{items.length}</span>
                         </div>
                         {items.map((meta) => {
                           const activeCount = quickIndicators.filter((i) => i.type === meta.type).length;
-                          const dotColor = String(meta.defaultParams.color ?? '#2962ff');
+                          const dotColor = String(meta.defaultParams.color ?? '#0fa981');
                           return (
                             <button
                               key={meta.type}
                               type="button"
                               onClick={() => handleAddQuickIndicator(meta.type)}
-                              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] text-[#131722] dark:text-[#d1d4dc] cursor-pointer group text-left"
+                              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] text-[#111113] dark:text-[#e4e4e7] cursor-pointer group text-left"
                             >
                               <span className="flex items-start gap-2 min-w-0">
                                 <span
@@ -1993,19 +2263,19 @@ export default function App() {
                                   <span className="flex items-center gap-1.5">
                                     <span className="truncate font-medium">{meta.name}</span>
                                     {activeCount > 0 && (
-                                      <span className="text-[10px] font-mono text-[#2962ff] dark:text-[#5b8cff]">
+                                      <span className="text-[10px] font-mono text-[#0fa981]">
                                         ×{activeCount}
                                       </span>
                                     )}
                                   </span>
-                                  <span className="block text-[10px] text-[#787b86] truncate">
+                                  <span className="block text-[10px] text-[#71717a] truncate">
                                     {meta.description}
                                   </span>
                                 </span>
                               </span>
                               <span className="inline-flex items-center gap-1 shrink-0">
-                                <span className="text-[10px] text-[#787b86]">{meta.category}</span>
-                                <Plus className="w-3.5 h-3.5 text-[#787b86] group-hover:text-[#2962ff] dark:group-hover:text-[#5b8cff]" />
+                                <span className="text-[10px] text-[#71717a]">{meta.category}</span>
+                                <Plus className="w-3.5 h-3.5 text-[#71717a] group-hover:text-[#0fa981]" />
                               </span>
                             </button>
                           );
@@ -2017,8 +2287,8 @@ export default function App() {
 
                 {quickIndicators.length > 0 && (
                   <>
-                    <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
-                    <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#787b86]">
+                    <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
+                    <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#71717a]">
                       <span>Active on Chart ({quickIndicators.length})</span>
                       <button
                         type="button"
@@ -2026,19 +2296,19 @@ export default function App() {
                           setQuickIndicators([]);
                           setEditingIndicatorId(null);
                         }}
-                        className="text-[#2962ff] hover:underline cursor-pointer font-normal"
+                        className="text-[#0fa981] hover:underline cursor-pointer font-normal"
                       >
                         Clear
                       </button>
                     </div>
-                    <div className="max-h-44 overflow-y-auto">
+                    <div className="max-h-36 overflow-y-auto">
                       {quickIndicators.map((inst) => {
                         const label = formatIndicatorLabel(inst);
                         const color = getIndicatorColor(inst);
                         return (
                           <div
                             key={inst.id}
-                            className="px-3 py-1 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]"
+                            className="px-3 py-1 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428]"
                           >
                             <span className="flex items-center gap-2 min-w-0">
                               <span
@@ -2051,8 +2321,8 @@ export default function App() {
                               <span
                                 className={`truncate font-mono text-[11px] ${
                                   inst.visible
-                                    ? 'text-[#131722] dark:text-[#d1d4dc]'
-                                    : 'text-[#787b86] line-through'
+                                    ? 'text-[#111113] dark:text-[#e4e4e7]'
+                                    : 'text-[#71717a] line-through'
                                 }`}
                               >
                                 {label}
@@ -2064,13 +2334,9 @@ export default function App() {
                                 onClick={() => handleToggleQuickIndicatorVisible(inst.id)}
                                 title={inst.visible ? `Hide ${label}` : `Show ${label}`}
                                 aria-label={inst.visible ? `Hide ${label}` : `Show ${label}`}
-                                className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#363a45] cursor-pointer"
+                                className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
                               >
-                                {inst.visible ? (
-                                  <Eye className="w-3 h-3" />
-                                ) : (
-                                  <EyeOff className="w-3 h-3" />
-                                )}
+                                {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                               </button>
                               <button
                                 type="button"
@@ -2080,7 +2346,7 @@ export default function App() {
                                 }}
                                 title={`${label} settings`}
                                 aria-label={`${label} settings`}
-                                className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#e0e3eb]/60 dark:hover:bg-[#363a45] cursor-pointer"
+                                className="p-1 rounded text-[#71717a] hover:text-[#0fa981] cursor-pointer"
                               >
                                 <Settings className="w-3 h-3" />
                               </button>
@@ -2089,7 +2355,7 @@ export default function App() {
                                 onClick={() => handleRemoveQuickIndicator(inst.id)}
                                 title={`Remove ${label}`}
                                 aria-label={`Remove ${label}`}
-                                className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+                                className="p-1 rounded text-[#71717a] hover:text-[#e53945] cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -2100,17 +2366,18 @@ export default function App() {
                     </div>
                   </>
                 )}
-                <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+
+                <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
                 <button
                   type="button"
                   onClick={() => {
                     setShowIndicatorsMenu(false);
                     handleNewIndicator(true);
                   }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#0fa981] hover:bg-[#f4f4f6] dark:hover:bg-[#242428] cursor-pointer"
                 >
                   <span>+ New Pine Indicator</span>
-                  <span className="text-[10px] text-[#787b86]">Overlay</span>
+                  <span className="text-[10px] text-[#71717a]">Overlay</span>
                 </button>
                 <button
                   type="button"
@@ -2118,26 +2385,26 @@ export default function App() {
                     setShowIndicatorsMenu(false);
                     handleNewIndicator(false);
                   }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#a855f7] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#a855f7] hover:bg-[#f4f4f6] dark:hover:bg-[#242428] cursor-pointer"
                 >
                   <span>+ New Pine Oscillator</span>
-                  <span className="text-[10px] text-[#787b86]">Sub-pane</span>
+                  <span className="text-[10px] text-[#71717a]">Sub-pane</span>
                 </button>
 
                 {strategies.some((s) => !s.builtIn) && (
                   <>
-                    <div className="my-1.5 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
-                    <div className="px-3 py-1 text-[11px] font-semibold text-[#787b86]">
+                    <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
+                    <div className="px-3 py-1 text-[11px] font-semibold text-[#71717a]">
                       My Custom Scripts
                     </div>
-                    <div className="max-h-44 overflow-y-auto">
+                    <div className="max-h-36 overflow-y-auto">
                       {strategies
                         .filter((s) => !s.builtIn)
                         .map((s) => (
                           <div
                             key={s.id}
-                            className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] ${
-                              s.id === activeStrategy.id ? 'bg-[#2962ff]/8' : ''
+                            className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] ${
+                              s.id === activeStrategy.id ? 'bg-[#0fa981]/10' : ''
                             }`}
                           >
                             <button
@@ -2146,7 +2413,7 @@ export default function App() {
                                 handleSelectStrategy(s.id);
                                 setShowIndicatorsMenu(false);
                               }}
-                              className="min-w-0 flex-1 text-left truncate text-[#131722] dark:text-[#d1d4dc] cursor-pointer"
+                              className="min-w-0 flex-1 text-left truncate text-[#111113] dark:text-[#e4e4e7] cursor-pointer"
                               title={s.name}
                             >
                               {s.name}
@@ -2156,14 +2423,14 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteStrategy(s.id)}
-                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#f23645] rounded cursor-pointer"
+                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
                                 >
                                   Del
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteScriptId(null)}
-                                  className="text-[10px] text-[#787b86] cursor-pointer"
+                                  className="text-[10px] text-[#71717a] cursor-pointer"
                                 >
                                   No
                                 </button>
@@ -2177,7 +2444,7 @@ export default function App() {
                                 }}
                                 title={`Delete ${s.name}`}
                                 aria-label={`Delete ${s.name}`}
-                                className="p-0.5 text-[#787b86] hover:text-[#f23645] shrink-0 cursor-pointer"
+                                className="p-0.5 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -2198,32 +2465,111 @@ export default function App() {
               setShowWorkspace(false);
               toggleReplay();
             }}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               replayActive && !showWorkspace
-                ? 'border-[#2962ff] bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39]'
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226]'
             }`}
           >
             <Rewind className="w-3.5 h-3.5" />
             <span>Replay</span>
           </button>
 
-          {/* Pair Backtest Workspace Toggle */}
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0 hidden sm:block" />
+
+          {/* Undo / Redo Drawings */}
           <button
             type="button"
-            onClick={() => setShowWorkspace((v) => !v)}
-            title="Create or open strategy backtest and paper trading workspaces"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              showWorkspace
-                ? 'border-[#2962ff] bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39]'
-            }`}
+            onClick={handleUndoDrawing}
+            disabled={!canUndoDrawings}
+            title="Undo drawing (Cmd/Ctrl+Z)"
+            aria-label="Undo drawing"
+            className="hidden sm:flex p-1.5 rounded-lg text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] disabled:opacity-25 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
           >
-            <BarChart2 className="w-3.5 h-3.5" />
-            <span>Workspace</span>
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedoDrawing}
+            disabled={!canRedoDrawings}
+            title="Redo drawing (Cmd/Ctrl+Shift+Z)"
+            aria-label="Redo drawing"
+            className="hidden sm:flex p-1.5 rounded-lg text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] disabled:opacity-25 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Right Side of Secondary Toolbar: Layout Dropdown + Fullscreen + Trade Paper Button */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Layout Switcher Dropdown */}
+          <div ref={layoutMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowLayoutMenu((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <PanelBottom className="w-3.5 h-3.5 text-[#71717a]" />
+              <span>{activeLayoutLabel}</span>
+              <ChevronDown className="w-3 h-3 text-[#71717a]" />
+            </button>
+
+            {showLayoutMenu && (
+              <div className="absolute right-0 top-full mt-1.5 z-40 w-44 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-1.5">
+                {[
+                  { id: 'split' as const, label: 'Split Editor', icon: Columns2 },
+                  { id: 'chart' as const, label: 'Focus Chart', icon: Maximize2 },
+                  { id: 'editor' as const, label: 'Pine Editor', icon: Code2 },
+                ].map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setShowWorkspace(false);
+                      setLayout(id);
+                      setShowLayoutMenu(false);
+                    }}
+                    className={`w-full px-3 py-1.5 flex items-center gap-2.5 text-xs transition-colors cursor-pointer ${
+                      !showWorkspace && layout === id
+                        ? 'bg-[#0fa981]/15 text-[#0fa981] font-medium'
+                        : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{label}</span>
+                  </button>
+                ))}
+                <div className="my-1 border-t border-[#e4e4e7] dark:border-[#262629]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWorkspace((v) => !v);
+                    setShowLayoutMenu(false);
+                  }}
+                  className={`w-full px-3 py-1.5 flex items-center gap-2.5 text-xs transition-colors cursor-pointer ${
+                    showWorkspace
+                      ? 'bg-[#0fa981]/15 text-[#0fa981] font-medium'
+                      : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Workspace</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title="Toggle fullscreen"
+            aria-label="Toggle fullscreen"
+            className="hidden sm:flex p-1.5 rounded-lg text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
           </button>
 
-          {/* Live Data Paper Trading Toggle */}
+          {/* Trade · Paper Button matching screenshot */}
           <button
             type="button"
             onClick={() => {
@@ -2238,119 +2584,19 @@ export default function App() {
               });
             }}
             title="Paper trade using live market prices"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showPaperTicket && !showWorkspace
-                ? 'border-[#089981] bg-[#089981]/15 text-[#089981]'
-                : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] hover:bg-[#e0e3eb]/70 dark:hover:bg-[#2a2e39]'
+                ? 'border-[#0fa981] bg-[#0fa981]/12 text-[#0fa981]'
+                : 'border-[#e4e4e7] dark:border-[#2c2c30] bg-[#f4f4f6] dark:bg-[#1e1e22] text-[#111113] dark:text-white hover:border-[#a1a1aa] dark:hover:border-[#3f3f46]'
             }`}
           >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>Paper Trade</span>
-          </button>
-        </div>
-
-        {/* Right Side: Metadata + Layout Mode + Watchlist Toggle + Theme */}
-        <div className="flex items-center gap-2.5">
-          <span className="hidden xl:inline text-[11px] font-mono tabular-nums text-[#787b86] whitespace-nowrap">
-            {loadingData
-              ? 'Loading bars...'
-              : `${dateSpanLabel} · ${visibleBars.length} bars · ${sourceLabel}`}
-          </span>
-
-          <div className="flex items-center gap-0.5 bg-[#f0f3fa] dark:bg-[#131722] p-0.5 rounded">
-            <button
-              type="button"
-              onClick={() => {
-                setLayout('dock');
-                setDockCollapsed(false);
-              }}
-              title="Bottom Dock (TradingView Layout)"
-              aria-label="Bottom dock layout"
-              className={`p-1 rounded cursor-pointer ${
-                layout === 'dock'
-                  ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                  : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-              }`}
-            >
-              <PanelBottom className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout('split')}
-              title="Split Chart & Pine Editor"
-              aria-label="Split layout"
-              className={`p-1 rounded cursor-pointer ${
-                layout === 'split'
-                  ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                  : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout('chart')}
-              title="Expand Chart"
-              aria-label="Expand chart"
-              className={`p-1 rounded cursor-pointer ${
-                layout === 'chart'
-                  ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                  : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-              }`}
-            >
-              <Maximize2 className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout('editor')}
-              title="Expand Pine Editor"
-              aria-label="Expand editor"
-              className={`p-1 rounded cursor-pointer ${
-                layout === 'editor'
-                  ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white'
-                  : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-              }`}
-            >
-              <Code2 className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowWatchlist((w) => !w)}
-            title="Toggle Watchlist"
-            aria-label="Toggle watchlist"
-            className={`p-1.5 rounded transition-colors cursor-pointer ${
-              showWatchlist
-                ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-            }`}
-          >
-            <List className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettingsModal(true)}
-            aria-label="Chart and studio settings"
-            title="Settings"
-            className={`p-1.5 rounded transition-colors cursor-pointer ${
-              showSettingsModal
-                ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-            className="p-1.5 text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] rounded transition-colors cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            <span className="w-3.5 h-3.5 rounded-sm bg-gradient-to-br from-[#0fa981] to-[#3b82f6] flex items-center justify-center shrink-0" aria-hidden="true">
+              <Wallet className="w-2.5 h-2.5 text-white" />
+            </span>
+            <span>Trade</span>
+            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 text-[#52525b] dark:text-[#a1a1aa]">
+              Paper
+            </span>
           </button>
         </div>
       </header>
@@ -2441,97 +2687,97 @@ export default function App() {
                 {renderChartPane()}
               </div>
 
-              {/* Draggable Horizontal Resize Handle */}
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize bottom panel"
-                onPointerDown={handleDockResizeStart}
-                onPointerMove={handleDockResizeMove}
-                onPointerUp={handleDockResizeEnd}
-                className="h-1.5 bg-[#e0e3eb] dark:bg-[#2a2e39] hover:bg-[#2962ff] dark:hover:bg-[#2962ff] transition-colors cursor-row-resize shrink-0"
-              />
+              {/* Draggable Horizontal Resize Handle (only when dock is expanded) */}
+              {!dockCollapsed && (
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize bottom panel"
+                  onPointerDown={handleDockResizeStart}
+                  onPointerMove={handleDockResizeMove}
+                  onPointerUp={handleDockResizeEnd}
+                  className="h-1 bg-[#e4e4e7] dark:bg-[#242427] hover:bg-[#0fa981] dark:hover:bg-[#0fa981] transition-colors cursor-row-resize shrink-0"
+                />
+              )}
 
-              {/* Resizable TradingView Bottom Dock Header (with relocated Add to Chart button) */}
-              <div className="flex items-center justify-between px-3 bg-[#f8f9fd] dark:bg-[#1e222d] border-b border-[#e0e3eb] dark:border-[#2a2e39] shrink-0 select-none">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockTab('tester');
-                      setDockCollapsed(false);
-                    }}
-                    className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      dockTab === 'tester' && !dockCollapsed
-                        ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                        : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-                    }`}
-                  >
-                    Strategy Tester
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockTab('editor');
-                      setDockCollapsed(false);
-                    }}
-                    className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      dockTab === 'editor' && !dockCollapsed
-                        ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                        : errCount > 0
-                          ? 'border-transparent text-[#f23645]'
-                          : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-                    }`}
-                  >
-                    Pine Editor{errCount > 0 ? ` (${errCount})` : ''}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDockTab('paper');
-                      setDockCollapsed(false);
-                    }}
-                    className={`px-3 py-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      dockTab === 'paper' && !dockCollapsed
-                        ? 'border-[#089981] text-[#089981]'
-                        : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-                    }`}
-                  >
-                    Paper Account
-                    {paperAccount.positions.length > 0
-                      ? ` (${paperAccount.positions.length})`
-                      : ''}
-                  </button>
-                </div>
+              {/* Collapsible Bottom Dock Header (hidden when collapsed to maximize clean chart viewport) */}
+              {!dockCollapsed && (
+                <div className="flex items-center justify-between px-3 bg-white dark:bg-[#141416] border-b border-[#e4e4e7] dark:border-[#242427] shrink-0 select-none">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockTab('tester');
+                        setDockCollapsed(false);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        dockTab === 'tester'
+                          ? 'border-[#0fa981] text-[#111113] dark:text-white'
+                          : 'border-transparent text-[#71717a] hover:text-[#111113] dark:hover:text-[#e4e4e7]'
+                      }`}
+                    >
+                      Strategy Tester
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockTab('editor');
+                        setDockCollapsed(false);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        dockTab === 'editor'
+                          ? 'border-[#0fa981] text-[#111113] dark:text-white'
+                          : errCount > 0
+                            ? 'border-transparent text-[#e53945]'
+                            : 'border-transparent text-[#71717a] hover:text-[#111113] dark:hover:text-[#e4e4e7]'
+                      }`}
+                    >
+                      Pine Editor{errCount > 0 ? ` (${errCount})` : ''}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockTab('paper');
+                        setDockCollapsed(false);
+                      }}
+                      className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        dockTab === 'paper'
+                          ? 'border-[#0fa981] text-[#0fa981]'
+                          : 'border-transparent text-[#71717a] hover:text-[#111113] dark:hover:text-[#e4e4e7]'
+                      }`}
+                    >
+                      Paper Account
+                      {paperAccount.positions.length > 0
+                        ? ` (${paperAccount.positions.length})`
+                        : ''}
+                    </button>
+                  </div>
 
                 <div className="flex items-center gap-2.5">
-                  <span className="hidden sm:inline text-[11px] font-mono text-[#787b86]">
+                  <span className="hidden sm:inline text-[11px] font-mono text-[#71717a]">
                     Pine v{backtestResult.config.pineVersion}
                   </span>
                   <button
                     type="button"
                     onClick={handleRunBacktest}
                     title="Apply Pine script strategy to chart"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0fa981] hover:bg-[#0d9470] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current" />
-                    <span>{strategyOnChart ? 'Add to Chart' : 'Restore to Chart'}</span>
+                    <span>{strategyOnChart ? 'Add to Chart' : 'Restore'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDockCollapsed((c) => !c)}
-                    title={dockCollapsed ? 'Expand bottom dock' : 'Collapse bottom dock'}
-                    aria-label={dockCollapsed ? 'Expand bottom dock' : 'Collapse bottom dock'}
-                    className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc] hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] cursor-pointer"
+                    onClick={() => setDockCollapsed(true)}
+                    title="Collapse bottom dock"
+                    aria-label="Collapse bottom dock"
+                    className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] cursor-pointer"
                   >
-                    {dockCollapsed ? (
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    )}
+                    <ChevronDown className="w-3.5 h-3.5" />
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Bottom Dock Body */}
               {!dockCollapsed && (
@@ -2661,7 +2907,7 @@ export default function App() {
           />
         )}
 
-        {/* Toggleable TradingView Watchlist Rail */}
+        {/* Toggleable Watchlist Rail */}
         {showWatchlist && !showPaperTicket && !showWorkspace && (
           <WatchlistRail
             activeSymbol={dataset.symbol}
@@ -2670,20 +2916,226 @@ export default function App() {
             liveTickers={liveTickers}
             onSelectSymbol={(sym) => {
               setSymbolInput(sym);
+              setChartTabs((prev) =>
+                prev.map((t) => (t.id === activeTabId ? { ...t, symbol: sym } : t))
+              );
               loadSymbol(sym, interval, range, exchange);
             }}
           />
         )}
+
+        {/* Far-Right Vertical Tool Rail (matching Vela screenshot) */}
+        <aside className="w-11 shrink-0 border-l border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex flex-col items-center py-2.5 gap-1.5 select-none z-20">
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowPaperTicket(false);
+              setShowWatchlist((w) => !w);
+            }}
+            title="Watchlist"
+            aria-label="Toggle watchlist"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              showWatchlist && !showPaperTicket && !showWorkspace
+                ? 'bg-[#27272a]/10 dark:bg-white/12 text-[#111113] dark:text-white'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <List className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              if (layout === 'dock') {
+                setDockTab('tester');
+                setDockCollapsed((c) => (dockTab === 'tester' ? !c : false));
+              } else {
+                setLayout('dock');
+                setDockTab('tester');
+                setDockCollapsed(false);
+              }
+            }}
+            title="Strategy Tester"
+            aria-label="Open strategy tester"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              !showWorkspace && layout === 'dock' && !dockCollapsed && dockTab === 'tester'
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Activity className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowPaperTicket((prev) => {
+                const next = !prev;
+                if (next && layout === 'dock') {
+                  setDockCollapsed(false);
+                  setDockTab('paper');
+                }
+                return next;
+              });
+            }}
+            title="Paper Trading Ticket"
+            aria-label="Toggle paper trading"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              showPaperTicket && !showWorkspace
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Wallet className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              if (layout === 'dock') {
+                setDockTab('editor');
+                setDockCollapsed((c) => (dockTab === 'editor' ? !c : false));
+              } else {
+                setLayout('dock');
+                setDockTab('editor');
+                setDockCollapsed(false);
+              }
+            }}
+            title="Pine Script Editor"
+            aria-label="Open Pine Script editor"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              !showWorkspace && layout === 'dock' && !dockCollapsed && dockTab === 'editor'
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Code2 className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowWorkspace((v) => !v)}
+            title="Multi-Pair Workspace"
+            aria-label="Toggle workspace"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              showWorkspace
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Layers className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowIndicatorsMenu((v) => !v)}
+            title="Indicators Library"
+            aria-label="Open indicators library"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              showIndicatorsMenu
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-[17px] h-[17px]" />
+          </button>
+
+          <div className="flex-1" />
+
+          <button
+            type="button"
+            onClick={() => {
+              if (layout !== 'dock') setLayout('dock');
+              setDockCollapsed((c) => !c);
+            }}
+            title={dockCollapsed ? 'Show bottom dock' : 'Hide bottom dock'}
+            aria-label="Toggle bottom dock"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              !dockCollapsed && layout === 'dock'
+                ? 'bg-[#27272a]/10 dark:bg-white/12 text-[#111113] dark:text-white'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <PanelBottom className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            title="Chart & Studio Settings"
+            aria-label="Open settings"
+            className="w-8 h-8 flex items-center justify-center rounded-lg text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <Settings className="w-[17px] h-[17px]" />
+          </button>
+        </aside>
       </main>
+
+      {/* Bottom Slim Date-Range & Live UTC Clock Footer Bar */}
+      <footer className="h-8 px-3 border-t border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex items-center justify-between gap-3 shrink-0 select-none">
+        <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setLayout('dock');
+              setDockCollapsed((c) => !c);
+            }}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 mr-2 text-[11px] font-medium text-[#71717a] dark:text-[#9a9aa0] hover:text-[#111113] dark:hover:text-white rounded transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <BarChart2 className="w-3 h-3" />
+            <span>{dockCollapsed ? 'Tester' : 'Hide Dock'}</span>
+          </button>
+          <div className="w-px h-3 bg-[#e4e4e7] dark:bg-[#262629] mr-2 shrink-0" />
+          {(['1D', '7D', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'ALL'] as const).map((key) => {
+            const active = activeQuickRange === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => handleApplyQuickRange(key)}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'text-[#111113] dark:text-white bg-[#f4f4f6] dark:bg-[#26262a]'
+                    : 'text-[#71717a] dark:text-[#8e8e94] hover:text-[#111113] dark:hover:text-white'
+                }`}
+              >
+                {key}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0 text-[11px] font-mono tabular-nums text-[#71717a] dark:text-[#a1a1aa]">
+          {loadingData && <span className="hidden sm:inline text-[#0fa981]">Loading...</span>}
+          <span className="text-[#111113] dark:text-[#e4e4e7]">{utcClock}</span>
+          <span className="hidden sm:inline">UTC</span>
+        </div>
+      </footer>
+
+      {/* Symbol & Exchange Search Modal */}
+      {symbolSearchMode && (
+        <SymbolSearchModal
+          activeSymbol={dataset.symbol}
+          activeExchange={exchange}
+          mode={symbolSearchMode}
+          onSelect={handleSymbolSearchSelect}
+          onClose={() => setSymbolSearchMode(null)}
+        />
+      )}
 
       {/* Save-As Modal for built-in presets */}
       {showSaveDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] p-5 shadow-xl">
-            <h2 className="text-sm font-semibold text-[#131722] dark:text-white">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#18181a] p-5 shadow-2xl">
+            <h2 className="text-sm font-semibold text-[#111113] dark:text-white">
               {backtestResult.config.isIndicator ? 'Save as New Indicator' : 'Save as New Script'}
             </h2>
-            <p className="text-xs text-[#787b86] mt-1">
+            <p className="text-xs text-[#71717a] mt-1">
               Built-in templates remain unchanged. Name your custom copy to save it to your library.
             </p>
             <input
@@ -2696,13 +3148,13 @@ export default function App() {
                 if (e.key === 'Escape') setShowSaveDialog(false);
               }}
               placeholder={backtestResult.config.isIndicator ? 'My Custom Indicator' : 'My Custom Strategy'}
-              className="mt-3 w-full px-3 py-2 text-sm bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded-md text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+              className="mt-3 w-full px-3 py-2 text-sm bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded-md text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
             />
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowSaveDialog(false)}
-                className="px-3 py-1.5 text-xs font-medium text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] rounded-md cursor-pointer"
+                className="px-3 py-1.5 text-xs font-medium text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] rounded-md cursor-pointer"
               >
                 Cancel
               </button>
@@ -2747,11 +3199,11 @@ export default function App() {
 
       {/* Subtle Toast Notification */}
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 px-3.5 py-2 rounded-md border text-xs font-medium shadow-lg bg-white dark:bg-[#1e222d] border-[#e0e3eb] dark:border-[#2a2e39] text-[#131722] dark:text-[#d1d4dc]">
+        <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 px-3.5 py-2 rounded-md border text-xs font-medium shadow-lg bg-white dark:bg-[#18181a] border-[#e4e4e7] dark:border-[#262629] text-[#121212] dark:text-[#e4e4e7]">
           {toast.kind === 'error' ? (
-            <AlertCircle className="w-3.5 h-3.5 text-[#f23645] shrink-0" />
+            <AlertCircle className="w-3.5 h-3.5 text-[#e53945] shrink-0" />
           ) : (
-            <Check className="w-3.5 h-3.5 text-[#089981] shrink-0" />
+            <Check className="w-3.5 h-3.5 text-[#0fa981] shrink-0" />
           )}
           <span>{toast.text}</span>
         </div>

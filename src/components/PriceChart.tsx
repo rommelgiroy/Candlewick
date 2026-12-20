@@ -3,8 +3,6 @@ import {
   RotateCcw,
   ZoomIn,
   ZoomOut,
-  CandlestickChart,
-  LineChart,
   Lock,
   Unlock,
   Trash2,
@@ -15,6 +13,8 @@ import {
   EyeOff,
   Settings,
   X,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { isIntradayTimeframe, timeframeToSeconds } from '../data/marketData';
 import type {
@@ -37,6 +37,9 @@ import {
   type DrawingHitPart,
 } from './chartDrawings';
 import { DrawingSettingsModal } from './DrawingSettingsModal';
+import { DEFAULT_FAVORITE_TOOLS } from './DrawingRail';
+import { FavoriteToolsBar } from './FavoriteToolsBar';
+import { getSymbolBadgeStyle } from './SymbolSearchModal';
 
 export interface QuickIndicatorChip {
   id: string;
@@ -102,6 +105,12 @@ interface PriceChartProps {
   onClosePosition?: (positionId: number) => void;
   chartSettings?: ChartSettings;
   onOpenChartSettings?: () => void;
+  exchangeLabel?: string;
+  chartType?: 'candles' | 'line';
+  onSelectTool?: (tool: DrawingTool) => void;
+  favoriteTools?: DrawingTool[];
+  onToggleFavoriteTool?: (tool: DrawingTool) => void;
+  onResetFavoriteTools?: () => void;
 }
 
 interface CameraState {
@@ -215,12 +224,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   onClosePosition,
   chartSettings,
   onOpenChartSettings,
+  exchangeLabel,
+  chartType: controlledChartType,
+  onSelectTool,
+  favoriteTools = DEFAULT_FAVORITE_TOOLS,
+  onToggleFavoriteTool,
+  onResetFavoriteTools,
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
-  const [chartType, setChartType] = useState<'candles' | 'line'>('candles');
+  const [internalChartType] = useState<'candles' | 'line'>('candles');
+  const chartType = controlledChartType ?? internalChartType;
+  const [chipsExpanded, setChipsExpanded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [autoScale, setAutoScale] = useState(true);
   const [cursorCss, setCursorCss] = useState<string>('crosshair');
@@ -522,17 +539,17 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // TradingView Palette (live Chart Settings aware)
-    const bg = dark ? '#131722' : '#ffffff';
-    const grid = dark ? 'rgba(42, 46, 57, 0.7)' : 'rgba(224, 227, 235, 0.85)';
-    const divider = dark ? '#2a2e39' : '#e0e3eb';
-    const textMuted = dark ? '#787b86' : '#5d606b';
+    // Obsidian Dark / Crisp Light Palette (live Chart Settings aware)
+    const bg = dark ? '#121212' : '#ffffff';
+    const grid = dark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(228, 228, 231, 0.85)';
+    const divider = dark ? '#242427' : '#e4e4e7';
+    const textMuted = dark ? '#828287' : '#52525b';
     const bull = cs.bullColor;
     const bear = cs.bearColor;
     const volBull = hexAlpha(bull, dark ? 0.28 : 0.22);
     const volBear = hexAlpha(bear, dark ? 0.28 : 0.22);
-    const crosshairColor = dark ? 'rgba(120, 123, 134, 0.72)' : 'rgba(93, 96, 107, 0.65)';
-    const badgeBg = dark ? '#2a2e39' : '#131722';
+    const crosshairColor = dark ? 'rgba(161, 161, 170, 0.5)' : 'rgba(82, 82, 91, 0.55)';
+    const badgeBg = dark ? '#262629' : '#18181b';
 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, g.w, g.h);
@@ -863,9 +880,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                   : undefined,
           color:
             tool === 'rect' || tool === 'longpos' || tool === 'pricerange'
-              ? '#089981'
+              ? '#0fa981'
               : tool === 'shortpos'
-                ? '#f23645'
+                ? '#e53945'
                 : tool === 'ellipse' || tool === 'triangle'
                   ? '#ab47bc'
                   : tool === 'fibext' || tool === 'pitchfork'
@@ -1022,7 +1039,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const y = Math.round(g.yAt(priceVal)) + 0.5;
         if (y < PAD_TOP || y > priceBottom) return;
         const isSl = kind === 'sl';
-        const col = isSl ? '#f23645' : '#089981';
+        const col = isSl ? '#e53945' : '#0fa981';
         const isHot = hoverKind === kind || hoverKind === (isSl ? 'sl-remove' : 'tp-remove') || draggingKind === kind;
         const pnl = isLong
           ? (priceVal - posOverlay.entryPrice) * posOverlay.qty
@@ -1050,7 +1067,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
         // Tag pill on the chart left-center showing SL/TP + est. P&L + drag hint
         const tagLabel = `${isSl ? 'SL' : 'TP'} ${roundTagPx(priceVal)}  ${fmtUsd(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
-        const tagBg = isHot ? col : dark ? '#1e222d' : '#ffffff';
+        const tagBg = isHot ? col : dark ? '#18181a' : '#ffffff';
         const tagFg = isHot ? '#ffffff' : col;
         const tagX = PAD_LEFT + 10;
         const pill = drawPillButton(tagLabel, tagX, y, tagBg, tagFg, col, 18, 7);
@@ -1060,7 +1077,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           '×',
           pill.x2 + 2,
           y,
-          dark ? '#1e222d' : '#ffffff',
+          dark ? '#18181a' : '#ffffff',
           col,
           col,
           18,
@@ -1117,9 +1134,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             '+ SL',
             curX,
             entryY,
-            hoverKind === 'spawn-sl' ? '#f23645' : dark ? '#1e222d' : '#ffffff',
-            hoverKind === 'spawn-sl' ? '#ffffff' : '#f23645',
-            '#f23645',
+            hoverKind === 'spawn-sl' ? '#e53945' : dark ? '#18181a' : '#ffffff',
+            hoverKind === 'spawn-sl' ? '#ffffff' : '#e53945',
+            '#e53945',
             19,
             6
           );
@@ -1139,9 +1156,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             '+ TP',
             curX,
             entryY,
-            hoverKind === 'spawn-tp' ? '#089981' : dark ? '#1e222d' : '#ffffff',
-            hoverKind === 'spawn-tp' ? '#ffffff' : '#089981',
-            '#089981',
+            hoverKind === 'spawn-tp' ? '#0fa981' : dark ? '#18181a' : '#ffffff',
+            hoverKind === 'spawn-tp' ? '#ffffff' : '#0fa981',
+            '#0fa981',
             19,
             6
           );
@@ -1161,8 +1178,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             '×',
             curX,
             entryY,
-            hoverKind === 'entry-close' ? '#f23645' : dark ? '#1e222d' : '#ffffff',
-            hoverKind === 'entry-close' ? '#ffffff' : dark ? '#d1d4dc' : '#131722',
+            hoverKind === 'entry-close' ? '#e53945' : dark ? '#18181a' : '#ffffff',
+            hoverKind === 'entry-close' ? '#ffffff' : dark ? '#e4e4e7' : '#121212',
             entryCol,
             19,
             6
@@ -1185,9 +1202,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const flashing = Date.now() < flashRef.current.until ? flashRef.current.dir : null;
       const lastCol =
         flashing === 'up'
-          ? '#089981'
+          ? '#0fa981'
           : flashing === 'down'
-            ? '#f23645'
+            ? '#e53945'
             : lastBar.close >= lastBar.open
               ? bull
               : bear;
@@ -1203,24 +1220,29 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.restore();
 
         const showCountdown = Boolean(cs.showCountdown && countdownRef.current && live && !replay);
-        const boxH = showCountdown ? 31 : 18;
+        const boxH = showCountdown ? 34 : 20;
         const boxY = Math.max(PAD_TOP, Math.min(priceBottom - boxH, ly - boxH / 2));
 
+        ctx.save();
         ctx.fillStyle = lastCol;
-        ctx.fillRect(rightEdge + 1, boxY, PAD_RIGHT - 2, boxH);
+        ctx.beginPath();
+        ctx.roundRect(rightEdge + 1, boxY, PAD_RIGHT - 4, boxH, 3);
+        ctx.fill();
+        ctx.restore();
+
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.font = 'bold 11px "JetBrains Mono", monospace';
+        ctx.font = '600 11px "JetBrains Mono", monospace';
         ctx.fillText(
           formatPrice(lastBar.close),
           rightEdge + 7,
-          showCountdown ? boxY + 10 : boxY + boxH / 2
+          showCountdown ? boxY + 11 : boxY + boxH / 2
         );
         if (showCountdown) {
-          ctx.fillStyle = 'rgba(255,255,255,0.88)';
+          ctx.fillStyle = 'rgba(255,255,255,0.9)';
           ctx.font = '10px "JetBrains Mono", monospace';
-          ctx.fillText(countdownRef.current, rightEdge + 7, boxY + 23);
+          ctx.fillText(countdownRef.current, rightEdge + 7, boxY + 24);
         }
       }
     }
@@ -1979,9 +2001,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         : undefined,
       color:
         tool === 'rect' || tool === 'longpos' || tool === 'pricerange'
-          ? '#089981'
+          ? '#0fa981'
           : tool === 'shortpos'
-            ? '#f23645'
+            ? '#e53945'
             : tool === 'ellipse'
               ? '#ab47bc'
               : '#2962ff',
@@ -2393,154 +2415,204 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const barDiff = activeBar ? activeBar.close - activeBar.open : 0;
   const barDiffPct = activeBar && activeBar.open > 0 ? (barDiff / activeBar.open) * 100 : 0;
 
+  const symBadge = getSymbolBadgeStyle(symbol);
+  const totalOverlayCount =
+    (strategyOnChart && strategyTitle ? 1 : 0) + quickIndicatorChips.length;
+
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 min-h-[260px] w-full bg-white dark:bg-[#131722] select-none overflow-hidden touch-none"
+      className="relative flex-1 min-h-[260px] w-full bg-white dark:bg-[#121212] select-none overflow-hidden touch-none"
     >
-      {/* Top-Left OHLCV + Interactive Strategy & Quick Indicator Legend */}
+      {/* Top-Left Minimal Legend (Vela-style symbol badge + inline OHLC + collapsible chips) */}
       {activeBar && (
-        <div className="pointer-events-none absolute top-2 left-3 right-36 flex flex-col gap-1 z-10">
+        <div className="pointer-events-none absolute top-3 left-3.5 right-48 flex flex-col gap-1.5 z-10">
           {activeSettings.showOhlcLegend && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums">
-              <span className="font-semibold text-[#131722] dark:text-[#d1d4dc]">{symbol}</span>
-              <span className="text-[#787b86]">{activeBar.date}</span>
-              <span className="text-[#787b86]">
-                O <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.open)}</span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px]">
+              <span
+                className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-white shrink-0"
+                style={{ backgroundColor: symBadge.bg }}
+                aria-hidden="true"
+              >
+                {symBadge.label}
               </span>
-              <span className="text-[#787b86]">
-                H <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.high)}</span>
+              <span className="font-semibold text-[#111113] dark:text-[#f0f0f2] tracking-tight">
+                {symbol}
               </span>
-              <span className="text-[#787b86]">
-                L <span className="text-[#131722] dark:text-[#d1d4dc]">{formatPrice(activeBar.low)}</span>
+              {exchangeLabel && (
+                <>
+                  <span className="text-[#a1a1aa] dark:text-[#52525b]" aria-hidden="true">·</span>
+                  <span className="text-[11px] font-medium text-[#71717a] dark:text-[#9a9aa0] uppercase">
+                    {exchangeLabel}
+                  </span>
+                </>
+              )}
+              <span className="text-[#a1a1aa] dark:text-[#52525b]" aria-hidden="true">·</span>
+              <span className="text-[11px] font-medium text-[#71717a] dark:text-[#9a9aa0]">
+                {timeframe}
               </span>
-              <span className="text-[#787b86]">
-                C{' '}
-                <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
-                  {formatPrice(activeBar.close)} ({barDiff >= 0 ? '+' : ''}
-                  {barDiffPct.toFixed(2)}%)
+              {isLiveTicking && !isReplayActive && (
+                <span
+                  title="Live market feed"
+                  className="inline-block w-1.5 h-1.5 rounded-full bg-[#0fa981] shrink-0"
+                />
+              )}
+              <span className="ml-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums">
+                <span className="text-[#71717a]">
+                  O{' '}
+                  <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
+                    {formatPrice(activeBar.open)}
+                  </span>
+                </span>
+                <span className="text-[#71717a]">
+                  H{' '}
+                  <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
+                    {formatPrice(activeBar.high)}
+                  </span>
+                </span>
+                <span className="text-[#71717a]">
+                  L{' '}
+                  <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
+                    {formatPrice(activeBar.low)}
+                  </span>
+                </span>
+                <span className="text-[#71717a]">
+                  C{' '}
+                  <span style={{ color: barDiff >= 0 ? activeSettings.bullColor : activeSettings.bearColor }}>
+                    {formatPrice(activeBar.close)}{' '}
+                    {barDiff >= 0 ? '+' : ''}
+                    {formatPrice(barDiff)} ({barDiff >= 0 ? '+' : ''}
+                    {barDiffPct.toFixed(2)}%)
+                  </span>
                 </span>
               </span>
-              {overlayPlots.slice(0, 4).map((pl) => {
-                const v = pl.values[safeLegendIdx];
-                return (
-                  <span key={pl.id} className="inline-flex items-center gap-1 text-[#787b86]">
-                    <span className="w-2 h-0.5 rounded-full" style={{ backgroundColor: pl.color }} />
-                    <span>{pl.title}</span>
-                    <span className="text-[#131722] dark:text-[#d1d4dc]">
-                      {v !== null && v !== undefined && Number.isFinite(v) ? formatPrice(v) : '—'}
-                    </span>
-                  </span>
-                );
-              })}
             </div>
           )}
 
-          {/* Interactive Legend Rows: Active Strategy (Eye + Remove) & Quick Indicators */}
-          {(strategyOnChart && strategyTitle) || quickIndicatorChips.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {strategyOnChart && strategyTitle && (
-                <div className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-white/80 dark:bg-[#1e222d]/85 border border-[#e0e3eb]/90 dark:border-[#2a2e39] text-[11px] backdrop-blur-xs">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      strategyVisible ? 'bg-[#2962ff]' : 'bg-[#787b86]/50'
-                    }`}
-                  />
-                  <span
-                    className={`font-medium max-w-[200px] truncate ${
-                      strategyVisible
-                        ? 'text-[#131722] dark:text-[#d1d4dc]'
-                        : 'text-[#787b86] line-through'
-                    }`}
-                  >
-                    {strategyTitle}
-                  </span>
-                  {onToggleStrategyVisible && (
-                    <button
-                      type="button"
-                      onClick={onToggleStrategyVisible}
-                      title={strategyVisible ? 'Hide strategy on chart' : 'Show strategy on chart'}
-                      aria-label={strategyVisible ? 'Hide strategy' : 'Show strategy'}
-                      className="p-0.5 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
-                    >
-                      {strategyVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                    </button>
+          {/* Collapsible Active Strategy & Indicators Toggle + Chips */}
+          {totalOverlayCount > 0 && (
+            <div className="flex flex-col items-start gap-1">
+              <button
+                type="button"
+                onClick={() => setChipsExpanded((v) => !v)}
+                aria-expanded={chipsExpanded}
+                title={chipsExpanded ? 'Collapse indicator list' : 'Show active strategy & indicators'}
+                className="pointer-events-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/85 dark:bg-[#1c1c1f]/90 border border-[#e4e4e7] dark:border-[#2c2c30] text-[11px] font-mono text-[#52525b] dark:text-[#d4d4d8] hover:text-[#111113] dark:hover:text-white transition-colors cursor-pointer"
+              >
+                {chipsExpanded ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+                <span>{totalOverlayCount}</span>
+              </button>
+
+              {chipsExpanded && (
+                <div className="flex flex-col items-start gap-1">
+                  {strategyOnChart && strategyTitle && (
+                    <div className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/90 dark:bg-[#1c1c1f]/92 border border-[#e4e4e7] dark:border-[#2c2c30] text-[11px] backdrop-blur-xs">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          strategyVisible ? 'bg-[#0fa981]' : 'bg-[#71717a]/50'
+                        }`}
+                      />
+                      <span
+                        className={`font-medium max-w-[220px] truncate ${
+                          strategyVisible
+                            ? 'text-[#111113] dark:text-[#e4e4e7]'
+                            : 'text-[#71717a] line-through'
+                        }`}
+                      >
+                        {strategyTitle}
+                      </span>
+                      {onToggleStrategyVisible && (
+                        <button
+                          type="button"
+                          onClick={onToggleStrategyVisible}
+                          title={strategyVisible ? 'Hide strategy on chart' : 'Show strategy on chart'}
+                          aria-label={strategyVisible ? 'Hide strategy' : 'Show strategy'}
+                          className="p-0.5 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a2e] cursor-pointer"
+                        >
+                          {strategyVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                      )}
+                      {onRemoveStrategy && (
+                        <button
+                          type="button"
+                          onClick={onRemoveStrategy}
+                          title="Remove strategy from chart"
+                          aria-label="Remove strategy from chart"
+                          className="p-0.5 rounded text-[#71717a] hover:text-[#e53945] hover:bg-[#e53945]/10 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   )}
-                  {onRemoveStrategy && (
-                    <button
-                      type="button"
-                      onClick={onRemoveStrategy}
-                      title="Remove strategy from chart"
-                      aria-label="Remove strategy from chart"
-                      className="p-0.5 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+
+                  {quickIndicatorChips.map((chip) => (
+                    <div
+                      key={chip.id}
+                      className="pointer-events-auto inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/90 dark:bg-[#1c1c1f]/92 border border-[#e4e4e7] dark:border-[#2c2c30] text-[10px] font-mono backdrop-blur-xs"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
+                      <span
+                        className="w-1.5 h-1.5 rounded-full transition-opacity"
+                        style={{ backgroundColor: chip.color, opacity: chip.visible ? 1 : 0.35 }}
+                      />
+                      <span
+                        className={
+                          chip.visible
+                            ? 'text-[#111113] dark:text-[#e4e4e7]'
+                            : 'text-[#71717a] line-through'
+                        }
+                      >
+                        {chip.label}
+                      </span>
+                      {onToggleQuickIndicatorVisible && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleQuickIndicatorVisible(chip.id)}
+                          title={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
+                          aria-label={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
+                          className="p-0.5 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a2e] cursor-pointer"
+                        >
+                          {chip.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                        </button>
+                      )}
+                      {onOpenQuickIndicatorSettings && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenQuickIndicatorSettings(chip.id)}
+                          title={`${chip.label} settings`}
+                          aria-label={`${chip.label} settings`}
+                          className="p-0.5 rounded text-[#71717a] hover:text-[#0fa981] hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a2e] cursor-pointer"
+                        >
+                          <Settings className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                      {onRemoveQuickIndicator && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveQuickIndicator(chip.id)}
+                          title={`Remove ${chip.label}`}
+                          aria-label={`Remove ${chip.label}`}
+                          className="p-0.5 rounded text-[#71717a] hover:text-[#e53945] hover:bg-[#e53945]/10 cursor-pointer"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
-
-              {quickIndicatorChips.map((chip) => (
-                <div
-                  key={chip.id}
-                  className="pointer-events-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/80 dark:bg-[#1e222d]/85 border border-[#e0e3eb]/90 dark:border-[#2a2e39] text-[10px] font-mono backdrop-blur-xs"
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full transition-opacity"
-                    style={{ backgroundColor: chip.color, opacity: chip.visible ? 1 : 0.35 }}
-                  />
-                  <span
-                    className={
-                      chip.visible
-                        ? 'text-[#131722] dark:text-[#d1d4dc]'
-                        : 'text-[#787b86] line-through'
-                    }
-                  >
-                    {chip.label}
-                  </span>
-                  {onToggleQuickIndicatorVisible && (
-                    <button
-                      type="button"
-                      onClick={() => onToggleQuickIndicatorVisible(chip.id)}
-                      title={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
-                      aria-label={chip.visible ? `Hide ${chip.label}` : `Show ${chip.label}`}
-                      className="p-0.5 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
-                    >
-                      {chip.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
-                    </button>
-                  )}
-                  {onOpenQuickIndicatorSettings && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenQuickIndicatorSettings(chip.id)}
-                      title={`${chip.label} settings`}
-                      aria-label={`${chip.label} settings`}
-                      className="p-0.5 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
-                    >
-                      <Settings className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                  {onRemoveQuickIndicator && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveQuickIndicator(chip.id)}
-                      title={`Remove ${chip.label}`}
-                      aria-label={`Remove ${chip.label}`}
-                      className="p-0.5 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
             </div>
-          ) : null}
+          )}
         </div>
       )}
 
       {/* Floating TradingView Drawing Property Toolbar when a drawing is selected */}
       {selectedDrawing && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white/95 dark:bg-[#1e222d]/95 shadow-xl">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white/95 dark:bg-[#1a1a1d]/95 shadow-2xl">
           {/* Color swatches */}
           <div className="flex items-center gap-1">
             {DRAWING_COLORS.map((col) => (
@@ -2550,14 +2622,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 onClick={() => onUpdateDrawing?.({ ...selectedDrawing, color: col })}
                 title={`Color ${col}`}
                 className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
-                  selectedDrawing.color === col ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110' : 'hover:scale-110'
+                  selectedDrawing.color === col ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110' : 'hover:scale-110'
                 }`}
                 style={{ backgroundColor: col }}
               />
             ))}
           </div>
 
-          <div className="w-px h-4 bg-[#e0e3eb] dark:bg-[#2a2e39]" />
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629]" />
 
           {/* Width picker */}
           <div className="flex items-center gap-0.5">
@@ -2570,7 +2642,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 className={`px-1.5 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
                   (selectedDrawing.lineWidth ?? 2) === wVal
                     ? 'bg-[#2962ff] text-white'
-                    : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
+                    : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
                 }`}
               >
                 {wVal}
@@ -2578,7 +2650,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             ))}
           </div>
 
-          <div className="w-px h-4 bg-[#e0e3eb] dark:bg-[#2a2e39]" />
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629]" />
 
           {/* Line style */}
           <div className="flex items-center gap-0.5">
@@ -2591,7 +2663,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 className={`px-1.5 py-0.5 text-[10px] capitalize rounded cursor-pointer ${
                   (selectedDrawing.lineStyle ?? 'solid') === st
                     ? 'bg-[#2962ff]/20 text-[#2962ff] dark:text-[#5b8cff]'
-                    : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
+                    : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
                 }`}
               >
                 {st === 'solid' ? '—' : st === 'dashed' ? '- -' : '···'}
@@ -2608,7 +2680,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               className={`p-1 rounded cursor-pointer ${
                 selectedDrawing.extendRight
                   ? 'bg-[#2962ff]/20 text-[#2962ff]'
-                  : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
+                  : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
               }`}
             >
               <MoveRight className="w-3.5 h-3.5" />
@@ -2629,7 +2701,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 onUpdateDrawing?.({ ...selectedDrawing, fillOpacity: next });
               }}
               title="Cycle fill opacity"
-              className="px-1.5 py-0.5 text-[10px] font-mono rounded text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+              className="px-1.5 py-0.5 text-[10px] font-mono rounded text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-white cursor-pointer"
             >
               {Math.round((selectedDrawing.fillOpacity ?? 0.14) * 100)}%
             </button>
@@ -2651,13 +2723,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 });
               }}
               title="Edit note text"
-              className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+              className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
             >
               <Type className="w-3.5 h-3.5" />
             </button>
           )}
 
-          <div className="w-px h-4 bg-[#e0e3eb] dark:bg-[#2a2e39]" />
+          <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629]" />
 
           {/* Lock / Unlock */}
           <button
@@ -2667,7 +2739,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             className={`p-1 rounded cursor-pointer ${
               selectedDrawing.locked
                 ? 'bg-amber-500/20 text-amber-500'
-                : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
+                : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
             }`}
           >
             {selectedDrawing.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -2678,7 +2750,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             type="button"
             onClick={() => onDuplicateDrawing?.(selectedDrawing)}
             title="Duplicate drawing"
-            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
           </button>
@@ -2688,7 +2760,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             type="button"
             onClick={() => setEditingDrawing(selectedDrawing)}
             title="Drawing settings"
-            className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#2962ff] dark:hover:text-[#5b8cff] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
           </button>
@@ -2704,7 +2776,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             }}
             disabled={selectedDrawing.locked}
             title="Delete drawing (Del)"
-            className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 disabled:opacity-30 cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#e53945] hover:bg-[#e53945]/10 disabled:opacity-30 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -2714,7 +2786,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       {/* Inline Text Callout Input Popover */}
       {textModal && (
         <div
-          className="absolute z-30 p-2 rounded-lg border border-[#2962ff] bg-white dark:bg-[#1e222d] shadow-xl flex items-center gap-1.5"
+          className="absolute z-30 p-2 rounded-lg border border-[#2962ff] bg-white dark:bg-[#18181a] shadow-xl flex items-center gap-1.5"
           style={{ left: `${textModal.x}px`, top: `${textModal.y}px` }}
         >
           <input
@@ -2745,7 +2817,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               }
             }}
             placeholder="Chart note..."
-            className="w-36 px-2 py-1 text-xs bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+            className="w-36 px-2 py-1 text-xs bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
           />
           <button
             type="button"
@@ -2833,38 +2905,26 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         </div>
       )}
 
-      {/* Top-Right Chart Controls */}
-      <div className="absolute top-1.5 right-2 z-10 flex items-center gap-0.5 bg-white/90 dark:bg-[#1e222d]/90 border border-[#e0e3eb] dark:border-[#2a2e39] rounded p-0.5">
-        <button
-          type="button"
-          onClick={() => setChartType('candles')}
-          title="Candlestick view"
-          className={`p-1 rounded transition-colors cursor-pointer ${
-            chartType === 'candles'
-              ? 'bg-[#2962ff]/15 text-[#2962ff]'
-              : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-          }`}
-        >
-          <CandlestickChart className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setChartType('line')}
-          title="Line view"
-          className={`p-1 rounded transition-colors cursor-pointer ${
-            chartType === 'line'
-              ? 'bg-[#2962ff]/15 text-[#2962ff]'
-              : 'text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
-          }`}
-        >
-          <LineChart className="w-3.5 h-3.5" />
-        </button>
-        <div className="w-px h-3.5 bg-[#e0e3eb] dark:bg-[#2a2e39] mx-0.5" />
+      {/* Draggable & Customizable Floating Quick-Favorites Drawing Pill */}
+      {onSelectTool && onToggleFavoriteTool && (
+        <FavoriteToolsBar
+          containerRef={containerRef}
+          activeTool={activeTool}
+          onSelectTool={onSelectTool}
+          favoriteTools={favoriteTools}
+          onToggleFavoriteTool={onToggleFavoriteTool}
+          onResetFavoriteTools={onResetFavoriteTools}
+        />
+      )}
+
+      {/* Subtle Bottom-Center Zoom/Reset Controls on Hover */}
+      <div className="group absolute bottom-8 right-24 z-10 flex items-center gap-0.5 opacity-40 hover:opacity-100 transition-opacity bg-white/90 dark:bg-[#1a1a1d]/90 border border-[#e4e4e7] dark:border-[#2c2c30] rounded-lg p-0.5">
         <button
           type="button"
           onClick={() => zoomBy(0.75)}
           title="Zoom in"
-          className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+          aria-label="Zoom in"
+          className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
         >
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
@@ -2872,7 +2932,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           type="button"
           onClick={() => zoomBy(1.35)}
           title="Zoom out"
-          className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+          aria-label="Zoom out"
+          className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
@@ -2880,23 +2941,21 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           type="button"
           onClick={resetView}
           title="Reset chart view"
-          className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc] cursor-pointer"
+          aria-label="Reset chart view"
+          className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
         {onOpenChartSettings && (
-          <>
-            <div className="w-px h-3.5 bg-[#e0e3eb] dark:bg-[#2a2e39] mx-0.5" />
-            <button
-              type="button"
-              onClick={onOpenChartSettings}
-              title="Chart settings"
-              aria-label="Chart settings"
-              className="p-1 rounded text-[#787b86] hover:text-[#2962ff] dark:hover:text-[#5b8cff] cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5" />
-            </button>
-          </>
+          <button
+            type="button"
+            onClick={onOpenChartSettings}
+            title="Chart settings"
+            aria-label="Chart settings"
+            className="p-1 rounded text-[#71717a] hover:text-[#0fa981] cursor-pointer"
+          >
+            <Settings className="w-3.5 h-3.5" />
+          </button>
         )}
       </div>
 
@@ -2905,10 +2964,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         type="button"
         onClick={toggleAutoScale}
         title="Toggle auto price scale (or double-click price axis)"
-        className={`absolute bottom-1 right-1 z-10 px-2 py-0.5 text-[10px] font-mono font-semibold rounded border transition-colors cursor-pointer ${
+        className={`absolute bottom-1 right-1.5 z-10 px-2 py-0.5 text-[10px] font-mono font-semibold rounded border transition-colors cursor-pointer ${
           autoScale
-            ? 'border-[#2962ff]/50 bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-            : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-white/90 dark:bg-[#1e222d]/90 text-[#787b86]'
+            ? 'border-[#0fa981]/50 bg-[#0fa981]/12 text-[#0fa981]'
+            : 'border-[#e4e4e7] dark:border-[#2c2c30] bg-white/90 dark:bg-[#1a1a1d]/90 text-[#71717a]'
         }`}
       >
         auto

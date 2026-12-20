@@ -49,11 +49,11 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
     if (field.kind === 'select') {
       return (
         <label key={field.key} className="flex items-center justify-between gap-3">
-          <span className="text-xs text-[#787b86] dark:text-[#9598a1]">{field.label}</span>
+          <span className="text-xs text-[#7a7a82] dark:text-[#9598a1]">{field.label}</span>
           <select
             value={String(value)}
             onChange={(e) => updateField(field, e.target.value)}
-            className="w-36 px-2.5 py-1.5 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+            className="w-36 px-2.5 py-1.5 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
           >
             {field.options?.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -67,7 +67,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
 
     return (
       <label key={field.key} className="flex items-center justify-between gap-3">
-        <span className="text-xs text-[#787b86] dark:text-[#9598a1]">{field.label}</span>
+        <span className="text-xs text-[#7a7a82] dark:text-[#9598a1]">{field.label}</span>
         <input
           type="number"
           min={field.min}
@@ -78,7 +78,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
             const parsed = Number(e.target.value);
             if (Number.isFinite(parsed)) updateField(field, parsed);
           }}
-          className="w-28 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff]"
+          className="w-28 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff]"
         />
       </label>
     );
@@ -91,8 +91,8 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
       return (
         <div key={field.key} className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-[#787b86] dark:text-[#9598a1]">{field.label}</span>
-            <label className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#787b86] cursor-pointer">
+            <span className="text-xs text-[#7a7a82] dark:text-[#9598a1]">{field.label}</span>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#7a7a82] cursor-pointer">
               <span className="uppercase">{hex}</span>
               <input
                 type="color"
@@ -114,7 +114,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                   title={swatch}
                   className={`w-5 h-5 rounded-full cursor-pointer transition-transform ${
                     active
-                      ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110'
+                      ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
                       : 'hover:scale-110'
                   }`}
                   style={{ backgroundColor: swatch }}
@@ -130,8 +130,8 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
       const current = Number(value);
       return (
         <div key={field.key} className="flex items-center justify-between gap-3">
-          <span className="text-xs text-[#787b86] dark:text-[#9598a1]">{field.label}</span>
-          <div className="inline-flex items-center gap-1 p-0.5 rounded bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#363a45]">
+          <span className="text-xs text-[#7a7a82] dark:text-[#9598a1]">{field.label}</span>
+          <div className="inline-flex items-center gap-1 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#323236]">
             {INDICATOR_LINE_WIDTHS.map((w) => {
               const active = Math.abs(current - w) < 0.05;
               return (
@@ -142,7 +142,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                   className={`px-2 py-1 rounded text-[11px] font-mono transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#2962ff] text-white'
-                      : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                      : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                   }`}
                 >
                   {w}px
@@ -163,28 +163,28 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-2xl overflow-hidden"
+        className="w-full max-w-sm rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e4e4e7] dark:border-[#262629]">
           <div className="flex items-center gap-2 min-w-0">
             <span
               className="w-2.5 h-2.5 rounded-full shrink-0"
               style={{ backgroundColor: primaryColor }}
             />
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-[#131722] dark:text-white truncate">
+              <h2 className="text-sm font-semibold text-[#121212] dark:text-white truncate">
                 {meta.name} Settings
               </h2>
-              <p className="text-[11px] font-mono text-[#787b86] truncate">{label}</p>
+              <p className="text-[11px] font-mono text-[#7a7a82] truncate">{label}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close indicator settings"
-            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -194,7 +194,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
         <div className="px-4 py-3.5 space-y-4 max-h-[70vh] overflow-y-auto">
           {inputFields.length > 0 && (
             <div className="space-y-2.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                 Inputs
               </div>
               <div className="space-y-2.5">{inputFields.map(renderInputField)}</div>
@@ -202,8 +202,8 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
           )}
 
           {styleFields.length > 0 && (
-            <div className="space-y-3 pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39]">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+            <div className="space-y-3 pt-3 border-t border-[#e4e4e7] dark:border-[#262629]">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                 Style
               </div>
               <div className="space-y-3">{styleFields.map(renderStyleField)}</div>
@@ -212,13 +212,13 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => onReset(instance.id)}
               title="Reset to default settings"
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] rounded cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -230,7 +230,7 @@ export const IndicatorSettingsModal: React.FC<IndicatorSettingsModalProps> = ({
                 onClose();
               }}
               title="Remove indicator from chart"
-              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#f23645] hover:bg-[#f23645]/10 rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-[#e53945] hover:bg-[#e53945]/10 rounded cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Remove</span>

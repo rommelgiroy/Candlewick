@@ -161,23 +161,23 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
       : 0;
 
   return (
-    <aside className="w-[272px] shrink-0 h-full border-l border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] flex flex-col overflow-hidden select-none">
+    <aside className="w-[272px] shrink-0 h-full border-l border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] flex flex-col overflow-hidden select-none">
       {/* Header */}
-      <div className="px-3 py-2 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="text-xs font-bold text-[#131722] dark:text-white">
+            <span className="text-xs font-bold text-[#121212] dark:text-white">
               Paper Trade
             </span>
             <span
               className={`text-[10px] font-medium ${
-                isLiveFeed ? 'text-[#089981]' : 'text-[#ff9800]'
+                isLiveFeed ? 'text-[#0fa981]' : 'text-[#ff9800]'
               }`}
             >
               {isLiveFeed ? 'Live' : 'Ref'}
             </span>
           </div>
-          <div className="text-[10px] font-mono text-[#787b86] truncate">
+          <div className="text-[10px] font-mono text-[#7a7a82] truncate">
             {exchange.toUpperCase()} · {symbol}
           </div>
         </div>
@@ -195,7 +195,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             className={`p-1 rounded cursor-pointer ${
               showSettings
                 ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39]'
+                : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629]'
             }`}
           >
             <Settings2 className="w-3.5 h-3.5" />
@@ -205,7 +205,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             onClick={onClosePanel}
             title="Close order ticket"
             aria-label="Close paper trading panel"
-            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -213,27 +213,27 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
       </div>
 
       {/* Scrollable Ticket Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#e0e3eb] dark:divide-[#2a2e39]">
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#e4e4e7] dark:divide-[#262629]">
         {/* Optional Settings / Reset Drawer */}
         {showSettings && (
-          <div className="p-3 bg-[#f8f9fd] dark:bg-[#1e222d]/60 space-y-2 text-[11px]">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+          <div className="p-3 bg-[#f4f4f6] dark:bg-[#18181a]/60 space-y-2 text-[11px]">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
               Paper Account Settings
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="flex flex-col gap-0.5">
-                <span className="text-[10px] text-[#787b86]">Start Bal ($)</span>
+                <span className="text-[10px] text-[#7a7a82]">Start Bal ($)</span>
                 <input
                   type="number"
                   min={100}
                   step={500}
                   value={resetBalDraft}
                   onChange={(e) => setResetBalDraft(e.target.value)}
-                  className="px-2 py-1 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                  className="px-2 py-1 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                 />
               </label>
               <label className="flex flex-col gap-0.5">
-                <span className="text-[10px] text-[#787b86]">Fee (%)</span>
+                <span className="text-[10px] text-[#7a7a82]">Fee (%)</span>
                 <input
                   type="number"
                   min={0}
@@ -241,18 +241,18 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                   step={0.01}
                   value={feeDraft}
                   onChange={(e) => setFeeDraft(e.target.value)}
-                  className="px-2 py-1 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                  className="px-2 py-1 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
                 />
               </label>
             </div>
             {confirmReset ? (
               <div className="flex items-center justify-between gap-1.5 pt-1">
-                <span className="text-[10px] text-[#f23645]">Reset all trades?</span>
+                <span className="text-[10px] text-[#e53945]">Reset all trades?</span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setConfirmReset(false)}
-                    className="px-2 py-1 text-[10px] text-[#787b86] rounded hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] cursor-pointer"
+                    className="px-2 py-1 text-[10px] text-[#7a7a82] rounded hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -263,7 +263,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                       setConfirmReset(false);
                       setShowSettings(false);
                     }}
-                    className="px-2 py-1 text-[10px] font-semibold text-white bg-[#f23645] rounded cursor-pointer"
+                    className="px-2 py-1 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
                   >
                     Confirm
                   </button>
@@ -273,7 +273,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="w-full inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[#f23645] hover:border-[#f23645] cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1 py-1 text-[11px] font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#e53945] hover:border-[#e53945] cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset Account</span>
@@ -289,7 +289,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               type="button"
               onClick={() => submitSide('long')}
               disabled={effectiveOrderUsd < 1 || (orderType === 'limit' ? !(parsedLimit > 0) : !(buyQuote > 0))}
-              className="flex flex-col items-center justify-center py-2 px-2 rounded bg-[#089981] hover:bg-[#077d69] disabled:opacity-40 text-white transition-colors cursor-pointer"
+              className="flex flex-col items-center justify-center py-2 px-2 rounded bg-[#0fa981] hover:bg-[#077d69] disabled:opacity-40 text-white transition-colors cursor-pointer"
             >
               <span className="inline-flex items-center gap-1 text-xs font-bold">
                 <ArrowUpRight className="w-3.5 h-3.5" />
@@ -304,7 +304,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               type="button"
               onClick={() => submitSide('short')}
               disabled={effectiveOrderUsd < 1 || (orderType === 'limit' ? !(parsedLimit > 0) : !(sellQuote > 0))}
-              className="flex flex-col items-center justify-center py-2 px-2 rounded bg-[#f23645] hover:bg-[#d32f3f] disabled:opacity-40 text-white transition-colors cursor-pointer"
+              className="flex flex-col items-center justify-center py-2 px-2 rounded bg-[#e53945] hover:bg-[#d32f3f] disabled:opacity-40 text-white transition-colors cursor-pointer"
             >
               <span className="inline-flex items-center gap-1 text-xs font-bold">
                 <ArrowDownRight className="w-3.5 h-3.5" />
@@ -317,7 +317,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           </div>
 
           {spread !== null && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-[#787b86]">
+            <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
               <span>Bid {formatPaperPrice(ticker?.bid ?? sellQuote)}</span>
               <span>Spread {formatPaperPrice(spread)}</span>
               <span>Ask {formatPaperPrice(ticker?.ask ?? buyQuote)}</span>
@@ -325,7 +325,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           )}
 
           {/* Market / Limit Toggle */}
-          <div className="grid grid-cols-2 p-0.5 rounded bg-[#f0f3fa] dark:bg-[#1e222d] text-[11px] font-medium">
+          <div className="grid grid-cols-2 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#18181a] text-[11px] font-medium">
             {(['market', 'limit'] as LivePaperOrderType[]).map((t) => (
               <button
                 key={t}
@@ -338,8 +338,8 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 }}
                 className={`py-1 rounded capitalize transition-colors cursor-pointer ${
                   orderType === t
-                    ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white font-semibold'
-                    : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                    ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
+                    : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                 }`}
               >
                 {t}
@@ -349,7 +349,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
 
           {orderType === 'limit' && (
             <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-[#787b86]">
+              <div className="flex items-center justify-between text-[10px] text-[#7a7a82]">
                 <span>Limit Price</span>
                 <div className="flex items-center gap-1 font-mono">
                   <button
@@ -386,7 +386,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 step="any"
                 value={limitPriceInput}
                 onChange={(e) => setLimitPriceInput(e.target.value)}
-                className="w-full px-2 py-1 text-xs font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
               />
             </div>
           )}
@@ -395,15 +395,15 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
         {/* Order Size & Risk Controls */}
         <div className="p-3 space-y-2.5 text-[11px]">
           <div className="flex items-center justify-between">
-            <span className="text-[#787b86]">Order Size</span>
-            <div className="inline-flex items-center p-0.5 rounded bg-[#f0f3fa] dark:bg-[#1e222d] text-[10px]">
+            <span className="text-[#7a7a82]">Order Size</span>
+            <div className="inline-flex items-center p-0.5 rounded bg-[#f4f4f6] dark:bg-[#18181a] text-[10px]">
               <button
                 type="button"
                 onClick={() => setSizeMode('pct')}
                 className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   sizeMode === 'pct'
-                    ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white font-semibold'
-                    : 'text-[#787b86]'
+                    ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
+                    : 'text-[#7a7a82]'
                 }`}
               >
                 % Bal
@@ -413,8 +413,8 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 onClick={() => setSizeMode('usd')}
                 className={`px-1.5 py-0.5 rounded cursor-pointer ${
                   sizeMode === 'usd'
-                    ? 'bg-white dark:bg-[#2a2e39] text-[#131722] dark:text-white font-semibold'
-                    : 'text-[#787b86]'
+                    ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
+                    : 'text-[#7a7a82]'
                 }`}
               >
                 USD
@@ -433,7 +433,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                     className={`py-1 text-[10px] font-mono rounded border cursor-pointer transition-colors ${
                       sizePct === pct
                         ? 'border-[#2962ff] bg-[#2962ff]/12 text-[#2962ff] dark:text-[#5b8cff] font-semibold'
-                        : 'border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                        : 'border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                     }`}
                   >
                     {pct}%
@@ -446,7 +446,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 max={100}
                 value={sizePct}
                 onChange={(e) => setSizePct(Math.max(1, Math.min(100, Number(e.target.value) || 25)))}
-                className="w-full px-2 py-1 text-xs font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
               />
             </>
           ) : (
@@ -457,47 +457,47 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               value={sizeUsdInput}
               onChange={(e) => setSizeUsdInput(e.target.value)}
               placeholder="1000"
-              className="w-full px-2 py-1 text-xs font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+              className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
             />
           )}
 
-          <div className="flex items-center justify-between text-[10px] font-mono text-[#787b86]">
+          <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
             <span>Est. {formatCurrency(effectiveOrderUsd, true)}</span>
             <span>Qty {estQty > 0 ? (estQty >= 1 ? estQty.toFixed(3) : estQty.toFixed(5)) : '0'}</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2 pt-0.5">
             <label className="flex flex-col gap-0.5">
-              <span className="text-[10px] text-[#787b86]">Stop Loss (%)</span>
+              <span className="text-[10px] text-[#7a7a82]">Stop Loss (%)</span>
               <input
                 type="number"
                 min={0}
                 step={0.5}
                 value={slPct}
                 onChange={(e) => setSlPct(Math.max(0, Number(e.target.value) || 0))}
-                className="px-2 py-1 text-xs font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                className="px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
               />
             </label>
             <label className="flex flex-col gap-0.5">
-              <span className="text-[10px] text-[#787b86]">Take Profit (%)</span>
+              <span className="text-[10px] text-[#7a7a82]">Take Profit (%)</span>
               <input
                 type="number"
                 min={0}
                 step={0.5}
                 value={tpPct}
                 onChange={(e) => setTpPct(Math.max(0, Number(e.target.value) || 0))}
-                className="px-2 py-1 text-xs font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#2962ff]"
+                className="px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
               />
             </label>
           </div>
 
-          <div className="flex items-center justify-between text-[10px] font-mono text-[#787b86]">
+          <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
             <span>Fee {formatCurrency(estFee, true)}</span>
             {rrRatio !== null && <span>R:R 1:{rrRatio.toFixed(2)}</span>}
           </div>
 
           {(estLongSl || estLongTp) && !activePos && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-[#787b86]">
+            <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
               <span>Long SL {estLongSl ? formatPaperPrice(estLongSl) : 'Off'}</span>
               <span>TP {estLongTp ? formatPaperPrice(estLongTp) : 'Off'}</span>
             </div>
@@ -510,32 +510,32 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             <div className="flex items-center justify-between">
               <span
                 className={`font-bold uppercase ${
-                  activePos.side === 'long' ? 'text-[#089981]' : 'text-[#f23645]'
+                  activePos.side === 'long' ? 'text-[#0fa981]' : 'text-[#e53945]'
                 }`}
               >
                 Open {activePos.side}
               </span>
               <span
                 className={`font-mono font-bold tabular-nums ${
-                  activeUnrealized >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
+                  activeUnrealized >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                 }`}
               >
                 {formatSignedCurrency(activeUnrealized, true)} ({formatPct(activeUnrealizedPct, 2, true)})
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 font-mono text-[10px] text-[#787b86]">
+            <div className="grid grid-cols-2 gap-1 font-mono text-[10px] text-[#7a7a82]">
               <span>
-                Entry <strong className="text-[#131722] dark:text-[#d1d4dc]">{formatPaperPrice(activePos.entryPrice)}</strong>
+                Entry <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatPaperPrice(activePos.entryPrice)}</strong>
               </span>
               <span className="text-right">
-                Size <strong className="text-[#131722] dark:text-[#d1d4dc]">{formatCurrency(activePos.sizeUsd, true)}</strong>
+                Size <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatCurrency(activePos.sizeUsd, true)}</strong>
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-1.5 text-[10px]">
               <label className="flex flex-col gap-0.5">
-                <span className="text-[#f23645]">SL Price</span>
+                <span className="text-[#e53945]">SL Price</span>
                 <input
                   type="number"
                   step="any"
@@ -550,11 +550,11 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                       activePos.takeProfit
                     );
                   }}
-                  className="px-1.5 py-0.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#f23645]"
+                  className="px-1.5 py-0.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#e53945]"
                 />
               </label>
               <label className="flex flex-col gap-0.5">
-                <span className="text-[#089981]">TP Price</span>
+                <span className="text-[#0fa981]">TP Price</span>
                 <input
                   type="number"
                   step="any"
@@ -569,7 +569,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                       editingTp.trim() && v > 0 ? v : undefined
                     );
                   }}
-                  className="px-1.5 py-0.5 font-mono bg-white dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#2a2e39] rounded focus:outline-none focus:border-[#089981]"
+                  className="px-1.5 py-0.5 font-mono bg-white dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#0fa981]"
                 />
               </label>
             </div>
@@ -577,7 +577,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             <button
               type="button"
               onClick={() => onClosePosition(activePos.id)}
-              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[#131722] dark:text-white hover:border-[#f23645] hover:text-[#f23645] transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#121212] dark:text-white hover:border-[#e53945] hover:text-[#e53945] transition-colors cursor-pointer"
             >
               <Square className="w-3 h-3" />
               <span>Close {symbol}</span>
@@ -587,47 +587,47 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
 
         {/* Account Summary */}
         <div className="p-3 space-y-1.5 text-[11px] font-mono tabular-nums">
-          <div className="text-[10px] font-sans font-semibold uppercase tracking-wider text-[#787b86] mb-1">
+          <div className="text-[10px] font-sans font-semibold uppercase tracking-wider text-[#7a7a82] mb-1">
             Account Summary
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Equity</span>
-            <span className="font-bold text-[#131722] dark:text-white">
+            <span className="text-[#7a7a82] font-sans">Equity</span>
+            <span className="font-bold text-[#121212] dark:text-white">
               {formatCurrency(acctSummary.equity, true)}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Available</span>
+            <span className="text-[#7a7a82] font-sans">Available</span>
             <span>{formatCurrency(acctSummary.available, true)}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Unrealized P&amp;L</span>
+            <span className="text-[#7a7a82] font-sans">Unrealized P&amp;L</span>
             <span
               className={
-                acctSummary.unrealizedPnl >= 0 ? 'text-[#089981] font-semibold' : 'text-[#f23645] font-semibold'
+                acctSummary.unrealizedPnl >= 0 ? 'text-[#0fa981] font-semibold' : 'text-[#e53945] font-semibold'
               }
             >
               {formatSignedCurrency(acctSummary.unrealizedPnl, true)}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Realized P&amp;L</span>
+            <span className="text-[#7a7a82] font-sans">Realized P&amp;L</span>
             <span
               className={
-                acctSummary.realizedPnl >= 0 ? 'text-[#089981] font-semibold' : 'text-[#f23645] font-semibold'
+                acctSummary.realizedPnl >= 0 ? 'text-[#0fa981] font-semibold' : 'text-[#e53945] font-semibold'
               }
             >
               {formatSignedCurrency(acctSummary.realizedPnl, true)}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Return</span>
-            <span className={totalReturnPct >= 0 ? 'text-[#089981]' : 'text-[#f23645]'}>
+            <span className="text-[#7a7a82] font-sans">Return</span>
+            <span className={totalReturnPct >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
               {formatPct(totalReturnPct, 2, true)}
             </span>
           </div>
           <div className="flex justify-between">
-            <span className="text-[#787b86] font-sans">Win Rate</span>
+            <span className="text-[#7a7a82] font-sans">Win Rate</span>
             <span>
               {stats.winRate.toFixed(0)}% ({stats.wins}/{stats.total})
             </span>

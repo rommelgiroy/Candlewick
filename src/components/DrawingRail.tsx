@@ -7,7 +7,6 @@ import {
   CalendarRange,
   Circle,
   CornerUpRight,
-  Crosshair,
   Eye,
   EyeOff,
   GitBranch,
@@ -17,6 +16,7 @@ import {
   Magnet,
   Minus,
   MoveDiagonal,
+  MousePointer2,
   MoveRight,
   MoveUpRight,
   MoveVertical,
@@ -26,6 +26,7 @@ import {
   Ruler,
   SeparatorVertical,
   Square,
+  Star,
   Tag,
   Trash2,
   TrendingUp,
@@ -36,25 +37,25 @@ import {
 } from 'lucide-react';
 import type { DrawingTool } from '../types/trading';
 
-interface ToolDef {
+export interface ToolDef {
   id: DrawingTool;
   label: string;
   hint?: string;
   icon: React.FC<{ className?: string }>;
 }
 
-interface ToolGroup {
+export interface ToolGroup {
   id: string;
   label: string;
   tools: ToolDef[];
 }
 
-const TOOL_GROUPS: ToolGroup[] = [
+export const TOOL_GROUPS: ToolGroup[] = [
   {
     id: 'cursor',
     label: 'Cursors',
     tools: [
-      { id: 'crosshair', label: 'Crosshair / Select', hint: 'Esc', icon: Crosshair },
+      { id: 'crosshair', label: 'Crosshair / Select', hint: 'Esc', icon: MousePointer2 },
     ],
   },
   {
@@ -114,6 +115,18 @@ const TOOL_GROUPS: ToolGroup[] = [
   },
 ];
 
+export const DEFAULT_FAVORITE_TOOLS: DrawingTool[] = ['rect', 'fib', 'trendline', 'hline'];
+
+export const DRAWING_TOOL_MAP: Record<DrawingTool, ToolDef> = TOOL_GROUPS.reduce(
+  (acc, group) => {
+    for (const tool of group.tools) {
+      acc[tool.id] = tool;
+    }
+    return acc;
+  },
+  {} as Record<DrawingTool, ToolDef>
+);
+
 interface DrawingRailProps {
   activeTool: DrawingTool;
   onSelectTool: (tool: DrawingTool) => void;
@@ -130,6 +143,8 @@ interface DrawingRailProps {
   drawingCount: number;
   symbol: string;
   onClearAll: () => void;
+  favoriteTools?: DrawingTool[];
+  onToggleFavoriteTool?: (tool: DrawingTool) => void;
 }
 
 export const DrawingRail: React.FC<DrawingRailProps> = ({
@@ -148,6 +163,8 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
   drawingCount,
   symbol,
   onClearAll,
+  favoriteTools = DEFAULT_FAVORITE_TOOLS,
+  onToggleFavoriteTool,
 }) => {
   const railRef = useRef<HTMLElement>(null);
   const [openGroupId, setOpenGroupId] = useState<string | null>(null);
@@ -220,9 +237,9 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
   return (
     <aside
       ref={railRef}
-      className="relative w-[44px] shrink-0 border-r border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] flex flex-col items-center py-1.5 gap-1 select-none z-20"
+      className="relative w-[48px] shrink-0 border-r border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex flex-col items-center py-2.5 gap-1.5 select-none z-20"
     >
-      {/* 6 Grouped TradingView Tool Icons */}
+      {/* Grouped Drawing Tool Icons */}
       {TOOL_GROUPS.map((group) => {
         const selectedToolId = groupSelection[group.id] ?? group.tools[0].id;
         const toolDef = group.tools.find((t) => t.id === selectedToolId) ?? group.tools[0];
@@ -230,6 +247,7 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         const isGroupActive = group.tools.some((t) => t.id === activeTool);
         const hasMultiple = group.tools.length > 1;
         const isOpen = openGroupId === group.id;
+        const isCursorGroup = group.id === 'cursor';
 
         return (
           <div key={group.id} className="relative group/item flex items-center justify-center w-full">
@@ -243,13 +261,15 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
               }}
               title={hasMultiple ? `${toolDef.label} (click again for ${group.label})` : toolDef.label}
               aria-label={toolDef.label}
-              className={`relative w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer ${
-                isGroupActive || isOpen
-                  ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
-                  : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+              className={`relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                isCursorGroup && isGroupActive
+                  ? 'bg-[#18181b] text-white dark:bg-[#e8e8ec] dark:text-[#121212] shadow-sm'
+                  : isGroupActive || isOpen
+                    ? 'bg-[#27272a]/10 dark:bg-white/12 text-[#111113] dark:text-white'
+                    : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-[17px] h-[17px]" />
             </button>
 
             {/* Tiny TradingView corner chevron to open flyout directly */}
@@ -279,43 +299,67 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
       {openGroup && (
         <div
           style={{ top: `${flyoutTop}px` }}
-          className="absolute left-full ml-1.5 z-50 w-52 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-2xl py-1.5"
+          className="absolute left-full ml-2 z-50 w-52 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-1.5"
         >
-          <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+          <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
             {openGroup.label}
           </div>
           {openGroup.tools.map((tool) => {
             const Icon = tool.icon;
             const selected = activeTool === tool.id;
+            const isFav = favoriteTools.includes(tool.id);
+            const canFavorite = tool.id !== 'crosshair' && Boolean(onToggleFavoriteTool);
             return (
-              <button
+              <div
                 key={tool.id}
-                type="button"
-                onClick={() => {
-                  setGroupSelection((prev) => ({ ...prev, [openGroup.id]: tool.id }));
-                  onSelectTool(tool.id);
-                  setOpenGroupId(null);
-                }}
-                className={`w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                className={`group/item w-full flex items-center justify-between transition-colors ${
                   selected
-                    ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff] font-medium'
-                    : 'text-[#131722] dark:text-[#d1d4dc] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39]'
+                    ? 'bg-[#0fa981]/15 text-[#0fa981] font-medium'
+                    : 'text-[#18181b] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{tool.label}</span>
-                </span>
-                {tool.hint && (
-                  <span className="text-[10px] font-mono text-[#787b86]">{tool.hint}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGroupSelection((prev) => ({ ...prev, [openGroup.id]: tool.id }));
+                    onSelectTool(tool.id);
+                    setOpenGroupId(null);
+                  }}
+                  className="flex-1 min-w-0 pl-3 pr-1.5 py-1.5 flex items-center justify-between gap-2 text-xs text-left cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{tool.label}</span>
+                  </span>
+                  {tool.hint && (
+                    <span className="text-[10px] font-mono text-[#71717a] shrink-0">{tool.hint}</span>
+                  )}
+                </button>
+                {canFavorite && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleFavoriteTool?.(tool.id);
+                    }}
+                    title={isFav ? 'Remove from quick toolbar' : 'Add to quick toolbar'}
+                    aria-label={isFav ? `Remove ${tool.label} from favorites` : `Add ${tool.label} to favorites`}
+                    className={`mr-2 p-1 rounded transition-opacity cursor-pointer shrink-0 ${
+                      isFav
+                        ? 'opacity-100 text-amber-400 hover:text-amber-300'
+                        : 'opacity-0 group-hover/item:opacity-70 hover:!opacity-100 text-[#71717a] hover:text-amber-400'
+                    }`}
+                  >
+                    <Star className="w-3.5 h-3.5" fill={isFav ? 'currentColor' : 'none'} />
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
       )}
 
-      <div className="w-5 h-px bg-[#e0e3eb] dark:bg-[#2a2e39] my-1 shrink-0" />
+      <div className="w-5 h-px bg-[#e4e4e7] dark:bg-[#262629] my-1.5 shrink-0" />
 
       {/* Utility Controls: Magnet, Stay-in-Drawing, Hide/Show, Undo, Redo, Clear */}
       <button
@@ -323,13 +367,13 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         onClick={onToggleMagnet}
         title="Magnet Mode: snap drawings to candle OHLC (or hold Ctrl/Cmd)"
         aria-label="Toggle magnet snap mode"
-        className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer shrink-0 ${
+        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
           magnetMode
-            ? 'bg-[#2962ff]/20 text-[#2962ff] dark:text-[#5b8cff]'
-            : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+            ? 'bg-[#0fa981]/18 text-[#0fa981]'
+            : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
         }`}
       >
-        <Magnet className="w-4 h-4" />
+        <Magnet className="w-[17px] h-[17px]" />
       </button>
 
       <button
@@ -337,13 +381,13 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         onClick={onToggleStayInDrawingMode}
         title="Stay in Drawing Mode"
         aria-label="Toggle stay in drawing mode"
-        className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer shrink-0 ${
+        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
           stayInDrawingMode
-            ? 'bg-[#2962ff]/20 text-[#2962ff] dark:text-[#5b8cff]'
-            : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+            ? 'bg-[#0fa981]/18 text-[#0fa981]'
+            : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
         }`}
       >
-        <Pin className="w-4 h-4" />
+        <Pin className="w-[17px] h-[17px]" />
       </button>
 
       <button
@@ -351,13 +395,13 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         onClick={onToggleHideDrawings}
         title={hideDrawings ? 'Show all drawings' : 'Hide all drawings'}
         aria-label={hideDrawings ? 'Show drawings' : 'Hide drawings'}
-        className={`w-8 h-8 flex items-center justify-center rounded transition-colors cursor-pointer shrink-0 ${
+        className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer shrink-0 ${
           hideDrawings
             ? 'bg-amber-500/20 text-amber-500'
-            : 'text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+            : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
         }`}
       >
-        {hideDrawings ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+        {hideDrawings ? <EyeOff className="w-[17px] h-[17px]" /> : <Eye className="w-[17px] h-[17px]" />}
       </button>
 
       <button
@@ -366,9 +410,9 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         disabled={!canUndo}
         title="Undo drawing (Cmd/Ctrl+Z)"
         aria-label="Undo drawing"
-        className="w-8 h-8 flex items-center justify-center rounded text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+        className="w-8 h-8 flex items-center justify-center rounded-lg text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
       >
-        <Undo2 className="w-4 h-4" />
+        <Undo2 className="w-[17px] h-[17px]" />
       </button>
 
       <button
@@ -377,10 +421,12 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         disabled={!canRedo}
         title="Redo drawing (Cmd/Ctrl+Shift+Z)"
         aria-label="Redo drawing"
-        className="w-8 h-8 flex items-center justify-center rounded text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-[#d1d4dc] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+        className="w-8 h-8 flex items-center justify-center rounded-lg text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
       >
-        <Redo2 className="w-4 h-4" />
+        <Redo2 className="w-[17px] h-[17px]" />
       </button>
+
+      <div className="flex-1" />
 
       <button
         type="button"
@@ -388,9 +434,9 @@ export const DrawingRail: React.FC<DrawingRailProps> = ({
         disabled={drawingCount === 0}
         title={drawingCount > 0 ? `Clear ${drawingCount} drawing(s) on ${symbol}` : 'No drawings to clear'}
         aria-label="Clear drawings"
-        className="w-8 h-8 flex items-center justify-center rounded text-[#787b86] hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] hover:text-[#f23645] disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+        className="w-8 h-8 flex items-center justify-center rounded-lg text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#e53945]/12 hover:text-[#e53945] disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
       >
-        <Trash2 className="w-4 h-4" />
+        <Trash2 className="w-[17px] h-[17px]" />
       </button>
     </aside>
   );

@@ -188,9 +188,9 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
   const errCount = result.diagnostics.filter((d) => d.severity === 'error').length;
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-[#131722] border-t border-[#e0e3eb] dark:border-[#2a2e39]">
+    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-[#121212] border-t border-[#e4e4e7] dark:border-[#262629]">
       {/* Sub-navigation bar */}
-      <div className="flex items-center justify-between gap-4 px-3 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] shrink-0 overflow-x-auto">
+      <div className="flex items-center justify-between gap-4 px-3 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] shrink-0 overflow-x-auto">
         <div className="flex items-center gap-1">
           {tabs.map((t) => {
             const active = tab === t.id;
@@ -203,8 +203,8 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                   active
                     ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
                     : t.id === 'console' && errCount > 0
-                      ? 'border-transparent text-[#f23645] hover:opacity-80'
-                      : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-[#d1d4dc]'
+                      ? 'border-transparent text-[#e53945] hover:opacity-80'
+                      : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-[#e4e4e7]'
                 }`}
               >
                 {t.label}
@@ -224,9 +224,9 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
 
       {/* Adjustable Backtest Date Range Bar */}
       {onChangeBacktestRange && availableStartDate && availableEndDate && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#131722] text-[11px] shrink-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[11px] shrink-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-[#787b86] font-medium mr-0.5">
+            <span className="inline-flex items-center gap-1 text-[#7a7a82] font-medium mr-0.5">
               <Calendar className="w-3.5 h-3.5" />
               <span>Date Range</span>
             </span>
@@ -240,9 +240,9 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 onChangeBacktestRange(nextStart, backtestEndDate);
               }}
               aria-label="Backtest start date"
-              className="px-1.5 py-0.5 text-[11px] font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+              className="px-1.5 py-0.5 text-[11px] font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
             />
-            <span className="text-[#787b86]">→</span>
+            <span className="text-[#7a7a82]">→</span>
             <input
               type="date"
               value={backtestEndDate || availableEndDate}
@@ -252,11 +252,11 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 onChangeBacktestRange(backtestStartDate, nextEnd);
               }}
               aria-label="Backtest end date"
-              className="px-1.5 py-0.5 text-[11px] font-mono bg-[#f0f3fa] dark:bg-[#1e222d] border border-[#e0e3eb] dark:border-[#2a2e39] rounded text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+              className="px-1.5 py-0.5 text-[11px] font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
             />
 
             {/* Quick range presets computed from loaded end date */}
-            <div className="flex items-center gap-0.5 bg-[#f0f3fa] dark:bg-[#1e222d] p-0.5 rounded ml-1">
+            <div className="flex items-center gap-0.5 bg-[#f4f4f6] dark:bg-[#18181a] p-0.5 rounded ml-1">
               {(
                 [
                   { id: 'all', label: 'All' },
@@ -285,7 +285,7 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                     const iso = startDt.toISOString().slice(0, 10);
                     onChangeBacktestRange(iso < availableStartDate ? availableStartDate : iso, availableEndDate);
                   }}
-                  className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded text-[#787b86] hover:bg-white dark:hover:bg-[#2a2e39] hover:text-[#131722] dark:hover:text-white transition-colors cursor-pointer"
+                  className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded text-[#7a7a82] hover:bg-white dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-white transition-colors cursor-pointer"
                 >
                   {preset.label}
                 </button>
@@ -311,7 +311,7 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 type="button"
                 onClick={onResetBacktestRange}
                 title="Reset backtest date range"
-                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] text-[#787b86] hover:text-[#f23645] rounded hover:bg-[#f23645]/10 cursor-pointer"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] text-[#7a7a82] hover:text-[#e53945] rounded hover:bg-[#e53945]/10 cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span>Reset</span>
@@ -320,7 +320,7 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="font-mono tabular-nums text-[#787b86]">{bars.length} bars</span>
+            <span className="font-mono tabular-nums text-[#7a7a82]">{bars.length} bars</span>
             {onStartReplayFromRange && (
               <button
                 type="button"

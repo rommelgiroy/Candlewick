@@ -107,17 +107,17 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-lg rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e4e4e7] dark:border-[#262629]">
           <div className="flex items-center gap-2">
             <span
               className="w-3 h-3 rounded-full shrink-0"
               style={{ backgroundColor: drawing.color }}
             />
-            <h2 className="text-sm font-semibold text-[#131722] dark:text-white">
+            <h2 className="text-sm font-semibold text-[#121212] dark:text-white">
               {title} Settings
             </h2>
           </div>
@@ -125,21 +125,21 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 px-4 pt-2 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+        <div className="flex items-center gap-1 px-4 pt-2 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <button
             type="button"
             onClick={() => setActiveTab('style')}
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               activeTab === 'style'
                 ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
             Style
@@ -151,7 +151,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
                 activeTab === 'inputs'
                   ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                  : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                  : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
               }`}
             >
               Risk & Position
@@ -163,7 +163,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               activeTab === 'coords'
                 ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
             Coordinates
@@ -177,7 +177,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               {/* Base Color & Line Width */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">
+                  <span className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
                     Base Color
                   </span>
                   <div className="flex items-center gap-1.5">
@@ -189,7 +189,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         title={col}
                         className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
                           drawing.color === col
-                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110'
+                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
                             : 'hover:scale-110'
                         }`}
                         style={{ backgroundColor: col }}
@@ -207,9 +207,9 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
                 {/* Line width and style */}
                 <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-[#787b86]">Line Width & Style</span>
+                  <span className="text-xs text-[#7a7a82]">Line Width & Style</span>
                   <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#363a45]">
+                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#323236]">
                       {[1, 2, 3, 4].map((w) => (
                         <button
                           key={w}
@@ -218,7 +218,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer ${
                             (drawing.lineWidth ?? 2) === w
                               ? 'bg-[#2962ff] text-white'
-                              : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                              : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                           }`}
                         >
                           {w}px
@@ -233,7 +233,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           lineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
                         })
                       }
-                      className="px-2 py-1 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff] cursor-pointer"
+                      className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
                     >
                       <option value="solid">Solid (—)</option>
                       <option value="dashed">Dashed (- -)</option>
@@ -245,13 +245,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* Fibonacci Levels Configuration Table */}
               {isFib && (
-                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-3">
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                      <div className="text-xs font-semibold text-[#121212] dark:text-white">
                         Fibonacci Levels
                       </div>
-                      <div className="text-[10px] text-[#787b86]">
+                      <div className="text-[10px] text-[#7a7a82]">
                         Toggle levels, edit ratios, and customize individual colors
                       </div>
                     </div>
@@ -269,7 +269,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     {fibLevels.map((lvl, idx) => (
                       <div
                         key={idx}
-                        className="flex items-center justify-between gap-2 p-1 rounded bg-[#f8fafd] dark:bg-[#131722]/60 border border-[#e0e3eb]/60 dark:border-[#2a2e39]/60 text-xs"
+                        className="flex items-center justify-between gap-2 p-1 rounded bg-[#f4f4f6] dark:bg-[#121212]/60 border border-[#e4e4e7]/60 dark:border-[#262629]/60 text-xs"
                       >
                         <label className="flex items-center gap-2 cursor-pointer min-w-0">
                           <input
@@ -278,7 +278,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                             onChange={(e) =>
                               handleFibLevelChange(idx, { enabled: e.target.checked })
                             }
-                            className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0 cursor-pointer"
+                            className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
                           />
                           <input
                             type="number"
@@ -290,7 +290,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                                 handleFibLevelChange(idx, { level: parsed });
                               }
                             }}
-                            className="w-16 px-1.5 py-0.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-white dark:bg-[#1e222d] text-[#131722] dark:text-white"
+                            className="w-16 px-1.5 py-0.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-white dark:bg-[#18181a] text-[#121212] dark:text-white"
                           />
                         </label>
 
@@ -309,7 +309,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                               type="button"
                               onClick={() => handleRemoveFibLevel(idx)}
                               title="Delete Level"
-                              className="p-1 rounded text-[#787b86] hover:text-[#f23645] hover:bg-[#f23645]/10 cursor-pointer"
+                              className="p-1 rounded text-[#7a7a82] hover:text-[#e53945] hover:bg-[#e53945]/10 cursor-pointer"
                             >
                               <X className="w-3 h-3" />
                             </button>
@@ -326,7 +326,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         type="checkbox"
                         checked={drawing.reverse ?? false}
                         onChange={(e) => onUpdate({ ...drawing, reverse: e.target.checked })}
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Reverse Levels</span>
                     </label>
@@ -337,7 +337,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, backgroundFill: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Background Shading</span>
                     </label>
@@ -348,7 +348,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, extendRight: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Extend Lines Right</span>
                     </label>
@@ -359,7 +359,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, extendLeft: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Extend Lines Left</span>
                     </label>
@@ -370,7 +370,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, showPrices: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Show Prices</span>
                     </label>
@@ -381,7 +381,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, showLevels: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Show Level Values</span>
                     </label>
@@ -393,8 +393,8 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
               {(drawing.type === 'trendline' ||
                 drawing.type === 'arrow' ||
                 drawing.type === 'channel') && (
-                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                     Line Extensions & Stats
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -405,7 +405,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, extendRight: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Extend Line Right</span>
                     </label>
@@ -417,7 +417,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           onChange={(e) =>
                             onUpdate({ ...drawing, extendLeft: e.target.checked })
                           }
-                          className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                          className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                         />
                         <span>Extend Line Left</span>
                       </label>
@@ -429,7 +429,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, showStats: e.target.checked })
                         }
-                        className="rounded border-[#e0e3eb] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
                       />
                       <span>Show Range / Delta Stats</span>
                     </label>
@@ -444,9 +444,9 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 drawing.type === 'channel' ||
                 drawing.type === 'fib' ||
                 drawing.type === 'fibext') && (
-                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-[#787b86]">Fill Opacity</span>
+                    <span className="text-[#7a7a82]">Fill Opacity</span>
                     <span className="font-mono">
                       {Math.round((drawing.fillOpacity ?? 0.14) * 100)}%
                     </span>
@@ -469,15 +469,15 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* Text Note */}
               {drawing.type === 'text' && (
-                <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2">
-                  <label className="block text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
+                  <label className="block text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
                     Note Content
                   </label>
                   <textarea
                     rows={3}
                     value={drawing.text ?? ''}
                     onChange={(e) => onUpdate({ ...drawing, text: e.target.value })}
-                    className="w-full px-2.5 py-1.5 text-xs rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    className="w-full px-2.5 py-1.5 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                     placeholder="Enter chart note..."
                   />
                 </div>
@@ -489,7 +489,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <label className="space-y-1">
-                  <span className="text-[#787b86]">Account Size ($)</span>
+                  <span className="text-[#7a7a82]">Account Size ($)</span>
                   <input
                     type="number"
                     min="1"
@@ -498,11 +498,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     onChange={(e) =>
                       onUpdate({ ...drawing, accountSize: parseFloat(e.target.value) || 10000 })
                     }
-                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[#787b86]">Risk (%)</span>
+                  <span className="text-[#7a7a82]">Risk (%)</span>
                   <input
                     type="number"
                     min="0.1"
@@ -512,34 +512,34 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     onChange={(e) =>
                       onUpdate({ ...drawing, riskPct: parseFloat(e.target.value) || 1 })
                     }
-                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                   />
                 </label>
               </div>
 
               {/* Live Position Metrics Card */}
-              <div className="p-3 rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#131722] space-y-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+              <div className="p-3 rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#121212] space-y-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                   Calculated Risk / Reward Summary
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs font-mono">
                   <div>
-                    <span className="text-[#787b86]">R:R Ratio:</span>{' '}
+                    <span className="text-[#7a7a82]">R:R Ratio:</span>{' '}
                     <span className="font-bold text-[#2962ff] dark:text-[#5b8cff]">
                       {rr.toFixed(2)}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[#787b86]">Risk ($):</span>{' '}
-                    <span className="text-[#f23645]">-${riskUsd.toFixed(2)}</span>
+                    <span className="text-[#7a7a82]">Risk ($):</span>{' '}
+                    <span className="text-[#e53945]">-${riskUsd.toFixed(2)}</span>
                   </div>
                   <div>
-                    <span className="text-[#787b86]">Target Profit:</span>{' '}
-                    <span className="text-[#089981]">+${targetUsd.toFixed(2)}</span>
+                    <span className="text-[#7a7a82]">Target Profit:</span>{' '}
+                    <span className="text-[#0fa981]">+${targetUsd.toFixed(2)}</span>
                   </div>
                   <div>
-                    <span className="text-[#787b86]">Position Size:</span>{' '}
-                    <span className="font-semibold text-[#131722] dark:text-white">
+                    <span className="text-[#7a7a82]">Position Size:</span>{' '}
+                    <span className="font-semibold text-[#121212] dark:text-white">
                       {qty < 1 ? qty.toFixed(4) : qty.toFixed(2)} units
                     </span>
                   </div>
@@ -550,13 +550,13 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
           {activeTab === 'coords' && (
             <div className="space-y-3 text-xs">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                 Exact Anchor Coordinates
               </div>
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[#787b86]">Point 1 Price</span>
+                    <span className="text-[#7a7a82]">Point 1 Price</span>
                     <input
                       type="number"
                       step="any"
@@ -564,25 +564,25 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       onChange={(e) =>
                         onUpdate({ ...drawing, price1: parseFloat(e.target.value) || 0 })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[#787b86]">Point 1 Bar</span>
+                    <span className="text-[#7a7a82]">Point 1 Bar</span>
                     <input
                       type="number"
                       value={Math.round(drawing.bar1)}
                       onChange={(e) =>
                         onUpdate({ ...drawing, bar1: parseInt(e.target.value) || 0 })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[#787b86]">Point 2 Price</span>
+                    <span className="text-[#7a7a82]">Point 2 Price</span>
                     <input
                       type="number"
                       step="any"
@@ -590,18 +590,18 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                       onChange={(e) =>
                         onUpdate({ ...drawing, price2: parseFloat(e.target.value) || 0 })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[#787b86]">Point 2 Bar</span>
+                    <span className="text-[#7a7a82]">Point 2 Bar</span>
                     <input
                       type="number"
                       value={Math.round(drawing.bar2)}
                       onChange={(e) =>
                         onUpdate({ ...drawing, bar2: parseInt(e.target.value) || 0 })
                       }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                     />
                   </label>
                 </div>
@@ -609,7 +609,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 {(typeof drawing.price3 === 'number' || isPosition) && (
                   <div className="grid grid-cols-2 gap-2">
                     <label className="space-y-1">
-                      <span className="text-[#787b86]">
+                      <span className="text-[#7a7a82]">
                         {isPosition ? 'Stop Loss Price' : 'Point 3 Price'}
                       </span>
                       <input
@@ -619,19 +619,19 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                         onChange={(e) =>
                           onUpdate({ ...drawing, price3: parseFloat(e.target.value) || 0 })
                         }
-                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                       />
                     </label>
                     {typeof drawing.bar3 === 'number' && (
                       <label className="space-y-1">
-                        <span className="text-[#787b86]">Point 3 Bar</span>
+                        <span className="text-[#7a7a82]">Point 3 Bar</span>
                         <input
                           type="number"
                           value={Math.round(drawing.bar3)}
                           onChange={(e) =>
                             onUpdate({ ...drawing, bar3: parseInt(e.target.value) || 0 })
                           }
-                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                         />
                       </label>
                     )}
@@ -643,7 +643,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -671,7 +671,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   });
                 }
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] rounded cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
@@ -682,7 +682,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 onDelete(drawing.id);
                 onClose();
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#f23645] hover:bg-[#f23645]/10 rounded cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#e53945] hover:bg-[#e53945]/10 rounded cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>Delete</span>

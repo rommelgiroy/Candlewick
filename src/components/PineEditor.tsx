@@ -221,14 +221,14 @@ export const PineEditor: React.FC<PineEditorProps> = ({
   const activeOverrideCount = Object.keys(inputOverrides).length;
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-[#131722] border-l border-[#e0e3eb] dark:border-[#2a2e39]">
+    <div className="flex flex-col h-full min-h-0 bg-white dark:bg-[#121212] border-l border-[#e4e4e7] dark:border-[#262629]">
       {/* Editor Toolbar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8f9fd] dark:bg-[#1e222d] shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-xs font-semibold text-[#131722] dark:text-[#d1d4dc] truncate max-w-[180px]">
+          <span className="text-xs font-semibold text-[#121212] dark:text-[#e4e4e7] truncate max-w-[180px]">
             {strategyName}
           </span>
-          <span className="text-[11px] font-mono text-[#787b86] whitespace-nowrap shrink-0">
+          <span className="text-[11px] font-mono text-[#7a7a82] whitespace-nowrap shrink-0">
             {isIndicator ? 'Indicator' : 'Strategy'} · Pine v{pineVersion}{isDirty ? ' · Unsaved' : ''}
           </span>
         </div>
@@ -265,21 +265,21 @@ export const PineEditor: React.FC<PineEditorProps> = ({
             </button>
 
             {showNewMenu && (
-              <div className="absolute right-0 top-full mt-1 z-40 w-56 rounded-md border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-xl py-1">
+              <div className="absolute right-0 top-full mt-1 z-40 w-56 rounded-md border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] shadow-xl py-1">
                 <button
                   type="button"
                   onClick={() => {
                     setShowNewMenu(false);
                     onNewIndicator(true);
                   }}
-                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
                 >
                   <LineChart className="w-4 h-4 text-[#2962ff] mt-0.5 shrink-0" />
                   <div>
-                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                    <div className="text-xs font-semibold text-[#121212] dark:text-white">
                       New Indicator (Overlay)
                     </div>
-                    <div className="text-[10px] text-[#787b86]">
+                    <div className="text-[10px] text-[#7a7a82]">
                       Plots directly on price candles
                     </div>
                   </div>
@@ -290,33 +290,33 @@ export const PineEditor: React.FC<PineEditorProps> = ({
                     setShowNewMenu(false);
                     onNewIndicator(false);
                   }}
-                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
                 >
                   <Activity className="w-4 h-4 text-[#a855f7] mt-0.5 shrink-0" />
                   <div>
-                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                    <div className="text-xs font-semibold text-[#121212] dark:text-white">
                       New Indicator (Oscillator)
                     </div>
-                    <div className="text-[10px] text-[#787b86]">
+                    <div className="text-[10px] text-[#7a7a82]">
                       Opens in sub-pane below chart
                     </div>
                   </div>
                 </button>
-                <div className="my-1 border-t border-[#e0e3eb] dark:border-[#2a2e39]" />
+                <div className="my-1 border-t border-[#e4e4e7] dark:border-[#262629]" />
                 <button
                   type="button"
                   onClick={() => {
                     setShowNewMenu(false);
                     onNew();
                   }}
-                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
                 >
-                  <TrendingUp className="w-4 h-4 text-[#089981] mt-0.5 shrink-0" />
+                  <TrendingUp className="w-4 h-4 text-[#0fa981] mt-0.5 shrink-0" />
                   <div>
-                    <div className="text-xs font-semibold text-[#131722] dark:text-white">
+                    <div className="text-xs font-semibold text-[#121212] dark:text-white">
                       New Strategy
                     </div>
-                    <div className="text-[10px] text-[#787b86]">
+                    <div className="text-[10px] text-[#7a7a82]">
                       Backtestable entry &amp; exit rules
                     </div>
                   </div>
@@ -369,14 +369,14 @@ export const PineEditor: React.FC<PineEditorProps> = ({
                     setConfirmDelete(false);
                     onDelete();
                   }}
-                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[#f23645] hover:bg-[#d32f3f] rounded cursor-pointer whitespace-nowrap"
+                  className="px-2 py-1 text-[11px] font-semibold text-white bg-[#e53945] hover:bg-[#d32f3f] rounded cursor-pointer whitespace-nowrap"
                 >
                   Delete
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="px-1.5 py-1 text-[11px] text-[#787b86] hover:text-[#131722] dark:hover:text-white cursor-pointer"
+                  className="px-1.5 py-1 text-[11px] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -387,7 +387,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
                 onClick={() => setConfirmDelete(true)}
                 title={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
                 aria-label={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
-                className="p-1.5 text-slate-500 hover:text-[#f23645] hover:bg-[#f23645]/10 rounded-md transition-colors shrink-0 cursor-pointer"
+                className="p-1.5 text-slate-500 hover:text-[#e53945] hover:bg-[#e53945]/10 rounded-md transition-colors shrink-0 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -526,12 +526,12 @@ export const PineEditor: React.FC<PineEditorProps> = ({
       )}
 
       {/* Layered Syntax-Highlighted Editor Area */}
-      <div className="relative flex flex-1 min-h-0 overflow-hidden bg-white dark:bg-[#131722]">
+      <div className="relative flex flex-1 min-h-0 overflow-hidden bg-white dark:bg-[#121212]">
         {/* Line Numbers Gutter */}
         <div
           ref={gutterRef}
           aria-hidden="true"
-          className="select-none overflow-hidden py-3 pl-2 pr-2.5 text-right font-mono text-[12px] leading-[20px] text-[#9598a1] dark:text-[#4c525e] bg-[#f8f9fd] dark:bg-[#131722] border-r border-[#e0e3eb] dark:border-[#2a2e39] shrink-0 min-w-[44px] tabular-nums"
+          className="select-none overflow-hidden py-3 pl-2 pr-2.5 text-right font-mono text-[12px] leading-[20px] text-[#9598a1] dark:text-[#4c525e] bg-[#f4f4f6] dark:bg-[#121212] border-r border-[#e4e4e7] dark:border-[#262629] shrink-0 min-w-[44px] tabular-nums"
         >
           {lines.map((_, idx) => {
             const lineNum = idx + 1;
@@ -636,7 +636,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
           </div>
         );
       })() : (
-        <div className="px-3 py-1 bg-[#f8f9fd] dark:bg-[#1e222d] border-t border-[#e0e3eb] dark:border-[#2a2e39] flex items-center justify-between text-[11px] text-[#787b86] font-mono tabular-nums shrink-0">
+        <div className="px-3 py-1 bg-[#f4f4f6] dark:bg-[#18181a] border-t border-[#e4e4e7] dark:border-[#262629] flex items-center justify-between text-[11px] text-[#7a7a82] font-mono tabular-nums shrink-0">
           <span>
             Ln {cursorLine}, Col {cursorCol}
           </span>

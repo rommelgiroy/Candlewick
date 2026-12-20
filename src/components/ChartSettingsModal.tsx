@@ -5,18 +5,18 @@ import type { ChartSettings } from '../types/trading';
 const CHART_SETTINGS_KEY = 'pinebench.chart_settings.v1';
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
-  bullColor: '#089981',
-  bearColor: '#f23645',
-  showVolume: true,
-  showGrid: true,
+  bullColor: '#0fa981',
+  bearColor: '#e53945',
+  showVolume: false,
+  showGrid: false,
   showCrosshair: true,
   showTradeMarkers: true,
   showCountdown: true,
   showOhlcLegend: true,
 };
 
-const BULL_SWATCHES = ['#089981', '#26a69a', '#2962ff', '#22c55e', '#00bcd4'];
-const BEAR_SWATCHES = ['#f23645', '#ef5350', '#ff9800', '#e91e63', '#ab47bc'];
+const BULL_SWATCHES = ['#0fa981', '#089981', '#26a69a', '#2962ff', '#22c55e'];
+const BEAR_SWATCHES = ['#e53945', '#f23645', '#ef5350', '#ff9800', '#e91e63'];
 
 export function loadChartSettings(): ChartSettings {
   try {
@@ -92,31 +92,31 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-lg border border-[#e0e3eb] dark:border-[#2a2e39] bg-white dark:bg-[#1e222d] shadow-2xl overflow-hidden"
+        className="w-full max-w-md rounded-lg border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
-          <h2 className="text-sm font-semibold text-[#131722] dark:text-white">Chart & Studio Settings</h2>
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#e4e4e7] dark:border-[#262629]">
+          <h2 className="text-sm font-semibold text-[#121212] dark:text-white">Chart & Studio Settings</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1 rounded text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#f0f3fa] dark:hover:bg-[#2a2e39] cursor-pointer"
+            className="p-1 rounded text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="flex items-center gap-1 px-4 pt-2.5 border-b border-[#e0e3eb] dark:border-[#2a2e39]">
+        <div className="flex items-center gap-1 px-4 pt-2.5 border-b border-[#e4e4e7] dark:border-[#262629]">
           <button
             type="button"
             onClick={() => setTab('chart')}
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'chart'
                 ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
             Chart & Appearance
@@ -127,7 +127,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'trading'
                 ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
-                : 'border-transparent text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
             Paper Trading
@@ -141,15 +141,15 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
               {/* Theme Switch */}
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">Theme</div>
-                  <div className="text-[10px] text-[#787b86]">Switch between dark and light interface</div>
+                  <div className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">Theme</div>
+                  <div className="text-[10px] text-[#7a7a82]">Switch between dark and light interface</div>
                 </div>
-                <div className="inline-flex items-center gap-1 p-0.5 rounded bg-[#f0f3fa] dark:bg-[#131722] border border-[#e0e3eb] dark:border-[#363a45]">
+                <div className="inline-flex items-center gap-1 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#323236]">
                   <button
                     type="button"
                     onClick={() => onChangeTheme('dark')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded cursor-pointer ${
-                      theme === 'dark' ? 'bg-[#2962ff] text-white' : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                      theme === 'dark' ? 'bg-[#2962ff] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                     }`}
                   >
                     <Moon className="w-3 h-3" />
@@ -159,7 +159,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                     type="button"
                     onClick={() => onChangeTheme('light')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded cursor-pointer ${
-                      theme === 'light' ? 'bg-[#2962ff] text-white' : 'text-[#787b86] hover:text-[#131722] dark:hover:text-white'
+                      theme === 'light' ? 'bg-[#2962ff] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                     }`}
                   >
                     <Sun className="w-3 h-3" />
@@ -169,12 +169,12 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
               </div>
 
               {/* Candle Colors */}
-              <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-3">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+              <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-3">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                   Candle Colors
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#131722] dark:text-[#d1d4dc]">Bullish (Up)</span>
+                  <span className="text-xs text-[#121212] dark:text-[#e4e4e7]">Bullish (Up)</span>
                   <div className="flex items-center gap-1.5">
                     {BULL_SWATCHES.map((col) => (
                       <button
@@ -184,7 +184,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                         title={col}
                         className={`w-4.5 h-4.5 rounded-full cursor-pointer transition-transform ${
                           settings.bullColor.toLowerCase() === col.toLowerCase()
-                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110'
+                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
                             : 'hover:scale-110'
                         }`}
                         style={{ backgroundColor: col }}
@@ -200,7 +200,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-[#131722] dark:text-[#d1d4dc]">Bearish (Down)</span>
+                  <span className="text-xs text-[#121212] dark:text-[#e4e4e7]">Bearish (Down)</span>
                   <div className="flex items-center gap-1.5">
                     {BEAR_SWATCHES.map((col) => (
                       <button
@@ -210,7 +210,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                         title={col}
                         className={`w-4.5 h-4.5 rounded-full cursor-pointer transition-transform ${
                           settings.bearColor.toLowerCase() === col.toLowerCase()
-                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#1e222d] scale-110'
+                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
                             : 'hover:scale-110'
                         }`}
                         style={{ backgroundColor: col }}
@@ -228,8 +228,8 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
               </div>
 
               {/* Display Toggles */}
-              <div className="pt-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] space-y-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#787b86]">
+              <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
                   Display
                 </div>
                 {toggleRows.map((row) => {
@@ -240,8 +240,8 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                       className="flex items-center justify-between gap-3 cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs text-[#131722] dark:text-[#d1d4dc]">{row.label}</div>
-                        <div className="text-[10px] text-[#787b86]">{row.desc}</div>
+                        <div className="text-xs text-[#121212] dark:text-[#e4e4e7]">{row.label}</div>
+                        <div className="text-[10px] text-[#7a7a82]">{row.desc}</div>
                       </div>
                       <button
                         type="button"
@@ -249,7 +249,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                         aria-checked={active}
                         onClick={() => onChange({ [row.key]: !active })}
                         className={`relative w-8 h-4.5 rounded-full transition-colors shrink-0 cursor-pointer ${
-                          active ? 'bg-[#2962ff]' : 'bg-[#cbd5e1] dark:bg-[#363a45]'
+                          active ? 'bg-[#2962ff]' : 'bg-[#cbd5e1] dark:bg-[#323236]'
                         }`}
                       >
                         <span
@@ -268,10 +268,10 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
               {typeof paperFeePct === 'number' && onChangePaperFeePct ? (
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-medium text-[#131722] dark:text-[#d1d4dc]">
+                    <div className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
                       Commission Fee (%)
                     </div>
-                    <div className="text-[10px] text-[#787b86]">
+                    <div className="text-[10px] text-[#7a7a82]">
                       Applied on each live paper trade entry and exit
                     </div>
                   </div>
@@ -287,15 +287,15 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                         onChangePaperFeePct(Math.max(0, Math.min(2, Math.round(val * 1000) / 1000)));
                       }
                     }}
-                    className="w-24 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e0e3eb] dark:border-[#363a45] bg-[#f0f3fa] dark:bg-[#131722] text-[#131722] dark:text-[#d1d4dc] focus:outline-none focus:border-[#2962ff]"
+                    className="w-24 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff]"
                   />
                 </div>
               ) : (
-                <div className="text-xs text-[#787b86]">
+                <div className="text-xs text-[#7a7a82]">
                   Paper trading settings are controlled inside the Paper Trade ticket.
                 </div>
               )}
-              <div className="text-[11px] text-[#787b86] rounded border border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#131722] p-2.5">
+              <div className="text-[11px] text-[#7a7a82] rounded border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#121212] p-2.5">
                 Tip: Drag Stop Loss and Take Profit lines directly on the chart while a paper position is open. Indicator parameters can be adjusted from the gear icon on any chart indicator chip.
               </div>
             </div>
@@ -303,11 +303,11 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e0e3eb] dark:border-[#2a2e39] bg-[#f8fafd] dark:bg-[#181b25]">
+        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <button
             type="button"
             onClick={onReset}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#787b86] hover:text-[#131722] dark:hover:text-white hover:bg-[#e0e3eb]/60 dark:hover:bg-[#2a2e39] rounded cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] rounded cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Defaults</span>
