@@ -2685,7 +2685,7 @@ export default function App() {
                 </div>
 
                 {/* Grouped Catalog List */}
-                <div className="max-h-64 overflow-y-auto py-1">
+                <div className="max-h-80 overflow-y-auto py-1">
                   {(['LuxAlgo', 'Classic'] as const).map((group) => {
                     const q = indicatorSearch.trim().toLowerCase();
                     const items = INDICATOR_CATALOG.filter(

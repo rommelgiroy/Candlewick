@@ -929,6 +929,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // 5. Overlay Indicators
     for (const pl of pArr) {
       if (!pl.overlay) continue;
+      if (pl.style === 'circles') {
+        const radius = Math.max(1.5, Math.min(3.5, pl.linewidth));
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const v = pl.values[i];
+          if (v === null || v === undefined || !Number.isFinite(v)) continue;
+          ctx.fillStyle = pl.barColors?.[i] ?? pl.color;
+          ctx.beginPath();
+          ctx.arc(g.xAt(i), g.yAt(v), radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        continue;
+      }
       ctx.strokeStyle = pl.color;
       ctx.lineWidth = pl.linewidth;
       ctx.lineJoin = 'round';
