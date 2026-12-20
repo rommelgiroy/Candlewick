@@ -220,6 +220,18 @@ function loadFavoriteTools(): DrawingTool[] {
   }
 }
 
+const SHOW_FAVORITE_BAR_STORAGE_KEY = 'pinebench.showFavoriteBar.v1';
+
+function loadShowFavoriteBar(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SHOW_FAVORITE_BAR_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
 const GRID_STORAGE_KEY = 'pinebench.gridLayout.v1';
 
 interface SavedGridState {
@@ -296,6 +308,14 @@ export default function App() {
   const [focusedDrawingId, setFocusedDrawingId] = useState<string | null>(null);
   const [editingTreeDrawing, setEditingTreeDrawing] = useState<ChartDrawing | null>(null);
   const [favoriteTools, setFavoriteTools] = useState<DrawingTool[]>(() => loadFavoriteTools());
+  const [showFavoriteBar, setShowFavoriteBar] = useState<boolean>(() => loadShowFavoriteBar());
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SHOW_FAVORITE_BAR_STORAGE_KEY, showFavoriteBar ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [showFavoriteBar]);
   const [chartTabs, setChartTabs] = useState<ChartTab[]>(() => loadChartTabs());
   const [activeTabId, setActiveTabId] = useState<string>(() => loadChartTabs()[0].id);
   const [symbolSearchMode, setSymbolSearchMode] = useState<'switch' | 'new-tab' | null>(null);
@@ -1899,7 +1919,7 @@ export default function App() {
       onClearFocusedDrawing={() => setFocusedDrawingId(null)}
       syncCrosshair={gridSync.crosshair}
       compact={compactMode}
-      hideFavoriteBar={hideFavBar}
+      hideFavoriteBar={hideFavBar || !showFavoriteBar}
     />
   );
 
@@ -1936,6 +1956,8 @@ export default function App() {
         onClearAll={handleClearDrawings}
         favoriteTools={favoriteTools}
         onToggleFavoriteTool={handleToggleFavoriteTool}
+        showFavoriteBar={showFavoriteBar}
+        onToggleShowFavoriteBar={() => setShowFavoriteBar((v) => !v)}
       />
 
       {/* Canvas Superchart / Synchronized Multi-Chart Split Grid */}

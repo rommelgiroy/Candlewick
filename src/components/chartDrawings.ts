@@ -1,4 +1,4 @@
-import type { ChartDrawing, FibLevelDef } from '../types/trading';
+import type { ChartDrawing, FibLevelDef, OHLCVBar } from '../types/trading';
 
 export const DRAWING_COLORS = [
   '#2962ff',
@@ -65,6 +65,287 @@ export interface DrawingRenderContext {
   isSelected: boolean;
   isHovered: boolean;
   isDraft: boolean;
+  bars?: OHLCVBar[];
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function formatDuration(seconds: number): string {
+  const abs = Math.abs(Math.round(seconds));
+  if (abs < 60) return `${abs}s`;
+  const mins = Math.floor(abs / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remM = mins % 60;
+  if (hrs < 24) return remM > 0 ? `${hrs}h ${remM}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remH = hrs % 24;
+  return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
+}
+
+export interface AvwapPoint {
+  bar: number;
+  vwap: number;
+  std: number;
+}
+
+export function computeAnchoredVwap(bars: OHLCVBar[], startBar: number): AvwapPoint[] {
+  if (bars.length === 0) return [];
+  const startIdx = Math.max(0, Math.min(bars.length - 1, Math.round(startBar)));
+  const out: AvwapPoint[] = [];
+  let sumVol = 0;
+  let sumPV = 0;
+  let sumP2V = 0;
+  let sumP = 0;
+  let sumP2 = 0;
+  let count = 0;
+
+  for (let i = startIdx; i < bars.length; i++) {
+    const b = bars[i];
+    const tp = (b.high + b.low + b.close) / 3;
+    const v = Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 0;
+    count++;
+    sumVol += v;
+    sumPV += tp * v;
+    sumP2V += tp * tp * v;
+    sumP += tp;
+    sumP2 += tp * tp;
+
+    let vwap: number;
+    let variance: number;
+    if (sumVol > 0) {
+      vwap = sumPV / sumVol;
+      variance = Math.max(0, sumP2V / sumVol - vwap * vwap);
+    } else {
+      vwap = sumP / count;
+      variance = Math.max(0, sumP2 / count - vwap * vwap);
+    }
+    out.push({ bar: i, vwap, std: Math.sqrt(variance) });
+  }
+  return out;
+}
+
+export interface VolumeProfileBin {
+  low: number;
+  high: number;
+  mid: number;
+  upVol: number;
+  downVol: number;
+  totalVol: number;
+  inValueArea: boolean;
+}
+
+export interface VolumeProfileResult {
+  startIdx: number;
+  endIdx: number;
+  minPrice: number;
+  maxPrice: number;
+  maxBinVol: number;
+  pocPrice: number;
+  pocIndex: number;
+  vahPrice: number;
+  valPrice: number;
+  totalVolume: number;
+  bins: VolumeProfileBin[];
+}
+
+export function computeVolumeProfile(
+  bars: OHLCVBar[],
+  barA: number,
+  barB: number,
+  rowCount = 24,
+  valueAreaPct = 70
+): VolumeProfileResult | null {
+  if (bars.length === 0) return null;
+  const startIdx = Math.max(0, Math.min(bars.length - 1, Math.round(Math.min(barA, barB))));
+  const endIdx = Math.max(0, Math.min(bars.length - 1, Math.round(Math.max(barA, barB))));
+  if (endIdx < startIdx) return null;
+
+  let minPrice = Infinity;
+  let maxPrice = -Infinity;
+  for (let i = startIdx; i <= endIdx; i++) {
+    if (bars[i].low < minPrice) minPrice = bars[i].low;
+    if (bars[i].high > maxPrice) maxPrice = bars[i].high;
+  }
+  if (!Number.isFinite(minPrice) || !Number.isFinite(maxPrice) || maxPrice <= minPrice) {
+    return null;
+  }
+
+  const rows = Math.max(8, Math.min(60, Math.round(rowCount)));
+  const step = (maxPrice - minPrice) / rows;
+  const bins: VolumeProfileBin[] = Array.from({ length: rows }, (_, idx) => ({
+    low: minPrice + idx * step,
+    high: minPrice + (idx + 1) * step,
+    mid: minPrice + (idx + 0.5) * step,
+    upVol: 0,
+    downVol: 0,
+    totalVol: 0,
+    inValueArea: false,
+  }));
+
+  let totalVolume = 0;
+  for (let i = startIdx; i <= endIdx; i++) {
+    const b = bars[i];
+    const vol = Number.isFinite(b.volume) && b.volume > 0 ? b.volume : 1;
+    const isUp = b.close >= b.open;
+    const range = Math.max(b.high - b.low, step * 0.01);
+    const firstBin = Math.max(0, Math.min(rows - 1, Math.floor((b.low - minPrice) / step)));
+    const lastBin = Math.max(0, Math.min(rows - 1, Math.floor((b.high - minPrice) / step)));
+
+    if (firstBin === lastBin) {
+      if (isUp) bins[firstBin].upVol += vol;
+      else bins[firstBin].downVol += vol;
+      bins[firstBin].totalVol += vol;
+    } else {
+      for (let r = firstBin; r <= lastBin; r++) {
+        const overlap = Math.max(0, Math.min(b.high, bins[r].high) - Math.max(b.low, bins[r].low));
+        const weight = overlap / range;
+        const share = vol * weight;
+        if (isUp) bins[r].upVol += share;
+        else bins[r].downVol += share;
+        bins[r].totalVol += share;
+      }
+    }
+    totalVolume += vol;
+  }
+
+  let pocIndex = 0;
+  let maxBinVol = 0;
+  for (let r = 0; r < rows; r++) {
+    if (bins[r].totalVol > maxBinVol) {
+      maxBinVol = bins[r].totalVol;
+      pocIndex = r;
+    }
+  }
+  if (maxBinVol <= 0) return null;
+
+  // Value Area expansion outward from POC
+  const targetVa = totalVolume * (Math.max(10, Math.min(95, valueAreaPct)) / 100);
+  let vaLow = pocIndex;
+  let vaHigh = pocIndex;
+  let accVol = bins[pocIndex].totalVol;
+  bins[pocIndex].inValueArea = true;
+
+  while (accVol < targetVa && (vaLow > 0 || vaHigh < rows - 1)) {
+    const downCandidate = vaLow > 0 ? bins[vaLow - 1].totalVol : -1;
+    const upCandidate = vaHigh < rows - 1 ? bins[vaHigh + 1].totalVol : -1;
+    if (upCandidate >= downCandidate && vaHigh < rows - 1) {
+      vaHigh++;
+      bins[vaHigh].inValueArea = true;
+      accVol += bins[vaHigh].totalVol;
+    } else if (vaLow > 0) {
+      vaLow--;
+      bins[vaLow].inValueArea = true;
+      accVol += bins[vaLow].totalVol;
+    } else {
+      break;
+    }
+  }
+
+  return {
+    startIdx,
+    endIdx,
+    minPrice,
+    maxPrice,
+    maxBinVol,
+    pocPrice: bins[pocIndex].mid,
+    pocIndex,
+    vahPrice: bins[vaHigh].high,
+    valPrice: bins[vaLow].low,
+    totalVolume,
+    bins,
+  };
+}
+
+function generateGhostCandles(
+  id: string,
+  bar1: number,
+  price1: number,
+  bar2: number,
+  price2: number
+): Array<{ bar: number; o: number; h: number; l: number; c: number }> {
+  const dir = bar2 >= bar1 ? 1 : -1;
+  const count = Math.max(4, Math.min(48, Math.round(Math.abs(bar2 - bar1)) || 8));
+  const rng = seededRand(hashSeed(id));
+  const candles: Array<{ bar: number; o: number; h: number; l: number; c: number }> = [];
+
+  const priceSpan = Math.abs(price2 - price1);
+  const volatility = Math.max(priceSpan / Math.sqrt(count) * 0.55, Math.abs(price1) * 0.0025);
+  let prevClose = price1;
+
+  for (let i = 0; i < count; i++) {
+    const t = (i + 1) / count;
+    const targetBridge = price1 + (price2 - price1) * t;
+    const remaining = count - i;
+    const pull = (targetBridge - prevClose) * Math.min(1, 1.35 / Math.max(1, remaining * 0.55));
+    const noise = (rng() - 0.5) * 2 * volatility * (1 - t * 0.45);
+    const close = i === count - 1 ? price2 : prevClose + pull + noise;
+    const open = prevClose;
+    const bodyMax = Math.max(open, close);
+    const bodyMin = Math.min(open, close);
+    const wickUp = rng() * volatility * 0.65;
+    const wickDown = rng() * volatility * 0.65;
+    candles.push({
+      bar: bar1 + dir * (i + 0.5) * (Math.max(1, Math.abs(bar2 - bar1)) / count),
+      o: open,
+      h: bodyMax + wickUp,
+      l: bodyMin - wickDown,
+      c: close,
+    });
+    prevClose = close;
+  }
+  return candles;
+}
+
+export function capturePatternSnapshot(
+  bars: OHLCVBar[],
+  barA: number,
+  barB: number
+): Array<{ o: number; h: number; l: number; c: number }> {
+  if (bars.length === 0) return [];
+  const startIdx = Math.max(0, Math.min(bars.length - 1, Math.round(Math.min(barA, barB))));
+  const endIdx = Math.max(0, Math.min(bars.length - 1, Math.round(Math.max(barA, barB))));
+  const baseOpen = bars[startIdx].open || bars[startIdx].close || 1;
+  const out: Array<{ o: number; h: number; l: number; c: number }> = [];
+  for (let i = startIdx; i <= endIdx; i++) {
+    const b = bars[i];
+    out.push({
+      o: b.open / baseOpen - 1,
+      h: b.high / baseOpen - 1,
+      l: b.low / baseOpen - 1,
+      c: b.close / baseOpen - 1,
+    });
+  }
+  return out;
+}
+
+function getSectorAngles(cx: number, cy: number, x2: number, y2: number, x3: number, y3: number) {
+  const radius = Math.max(10, Math.hypot(x2 - cx, y2 - cy));
+  const a1 = Math.atan2(y2 - cy, x2 - cx);
+  const a2 = Math.atan2(y3 - cy, x3 - cx);
+  let delta = a2 - a1;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  const endAngle = a1 + delta;
+  const deg = Math.abs((delta * 180) / Math.PI);
+  return { radius, startAngle: a1, endAngle, anticlockwise: delta < 0, deg };
 }
 
 function getLineDash(style?: ChartDrawing['lineStyle']): number[] {
@@ -150,7 +431,9 @@ export function getDrawingHandles(
     d.type === 'hline' ||
     d.type === 'hray' ||
     d.type === 'vline' ||
-    d.type === 'crossline'
+    d.type === 'crossline' ||
+    d.type === 'avwap' ||
+    d.type === 'avp'
   ) {
     return [{ part: 'p1', x: xAt(d.bar1), y: yAt(d.price1) }];
   }
@@ -185,9 +468,23 @@ export function getDrawingHandles(
       { part: 'p3', x: xAt(midBar), y: yAt(midBase + off) },
     ];
   }
-  if (d.type === 'triangle' || d.type === 'pitchfork' || d.type === 'fibext') {
+  if (
+    d.type === 'triangle' ||
+    d.type === 'pitchfork' ||
+    d.type === 'fibext' ||
+    d.type === 'sector'
+  ) {
     const b3 = typeof d.bar3 === 'number' ? d.bar3 : (d.bar1 + d.bar2) / 2;
     const p3 = typeof d.price3 === 'number' ? d.price3 : d.price1 + (d.price2 - d.price1) * 0.4;
+    return [
+      { part: 'p1', x: xAt(d.bar1), y: yAt(d.price1) },
+      { part: 'p2', x: xAt(d.bar2), y: yAt(d.price2) },
+      { part: 'p3', x: xAt(b3), y: yAt(p3) },
+    ];
+  }
+  if (d.type === 'barspattern') {
+    const b3 = typeof d.bar3 === 'number' ? d.bar3 : Math.max(d.bar1, d.bar2) + 2;
+    const p3 = typeof d.price3 === 'number' ? d.price3 : d.price2;
     return [
       { part: 'p1', x: xAt(d.bar1), y: yAt(d.price1) },
       { part: 'p2', x: xAt(d.bar2), y: yAt(d.price2) },
@@ -210,7 +507,8 @@ export function hitTestDrawings(
   padLeft: number,
   rightEdge: number,
   padTop: number,
-  priceBottom: number
+  priceBottom: number,
+  bars?: OHLCVBar[]
 ): DrawingHitResult | null {
   // 1. Check anchor handles of selected drawing first
   if (selectedId) {
@@ -268,13 +566,109 @@ export function hitTestDrawings(
       if (distToLine(px, py, x1, y1, x2, y2, 'ray') <= 8) return { id: d.id, part: 'body' };
     } else if (d.type === 'extline') {
       if (distToLine(px, py, x1, y1, x2, y2, 'both') <= 8) return { id: d.id, part: 'body' };
-    } else if (d.type === 'rect' || d.type === 'pricerange' || d.type === 'daterange') {
+    } else if (
+      d.type === 'rect' ||
+      d.type === 'pricerange' ||
+      d.type === 'daterange' ||
+      d.type === 'datepricerange' ||
+      d.type === 'frvp'
+    ) {
       const minX = Math.min(x1, x2);
       const maxX = Math.max(x1, x2);
-      const minY = d.type === 'daterange' ? padTop : Math.min(y1, y2);
-      const maxY = d.type === 'daterange' ? priceBottom : Math.max(y1, y2);
+      const minY = d.type === 'daterange' || d.type === 'frvp' ? padTop : Math.min(y1, y2);
+      const maxY = d.type === 'daterange' || d.type === 'frvp' ? priceBottom : Math.max(y1, y2);
       if (px >= minX - 5 && px <= maxX + 5 && py >= minY - 5 && py <= maxY + 5) {
         return { id: d.id, part: 'body' };
+      }
+    } else if (d.type === 'avp') {
+      if (Math.abs(px - x1) <= 10 && py >= padTop && py <= priceBottom) {
+        return { id: d.id, part: 'body' };
+      }
+      if (bars && bars.length > 0) {
+        const endX = xAt(bars.length - 1);
+        const vp = computeVolumeProfile(bars, d.bar1, bars.length - 1, d.profileRows ?? 24, d.valueAreaPct ?? 70);
+        if (vp) {
+          const histW = Math.max(48, Math.min(180, (endX - x1) * 0.4));
+          if (px >= x1 - 4 && px <= x1 + histW && py >= yAt(vp.maxPrice) - 4 && py <= yAt(vp.minPrice) + 4) {
+            return { id: d.id, part: 'body' };
+          }
+          if (px >= x1 && px <= endX && Math.abs(py - yAt(vp.pocPrice)) <= 7) {
+            return { id: d.id, part: 'body' };
+          }
+        }
+      }
+    } else if (d.type === 'avwap') {
+      if (Math.hypot(px - x1, py - y1) <= 10) return { id: d.id, part: 'body' };
+      if (bars && bars.length > 0) {
+        const pts = computeAnchoredVwap(bars, d.bar1);
+        for (let k = 1; k < pts.length; k++) {
+          if (
+            distToSegment(
+              px,
+              py,
+              xAt(pts[k - 1].bar),
+              yAt(pts[k - 1].vwap),
+              xAt(pts[k].bar),
+              yAt(pts[k].vwap)
+            ) <= 9
+          ) {
+            return { id: d.id, part: 'body' };
+          }
+        }
+      }
+    } else if (d.type === 'posforecast') {
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2, minX + 40);
+      const minY = Math.min(y1, y2) - 18;
+      const maxY = Math.max(y1, y2) + 18;
+      if (px >= minX - 4 && px <= maxX + 4 && py >= minY && py <= maxY) {
+        return { id: d.id, part: 'body' };
+      }
+    } else if (d.type === 'ghostfeed') {
+      if (distToSegment(px, py, x1, y1, x2, y2) <= 22) {
+        return { id: d.id, part: 'body' };
+      }
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2) - 24;
+      const maxY = Math.max(y1, y2) + 24;
+      if (px >= minX && px <= maxX && py >= minY && py <= maxY) {
+        return { id: d.id, part: 'body' };
+      }
+    } else if (d.type === 'barspattern') {
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2) - 14;
+      const maxY = Math.max(y1, y2) + 14;
+      if (px >= minX - 5 && px <= maxX + 5 && py >= minY && py <= maxY) {
+        return { id: d.id, part: 'body' };
+      }
+      const b3 = typeof d.bar3 === 'number' ? d.bar3 : Math.max(d.bar1, d.bar2) + 2;
+      const p3 = typeof d.price3 === 'number' ? d.price3 : d.price2;
+      const spanBars = Math.max(1, Math.round(Math.abs(d.bar2 - d.bar1)));
+      const px3 = xAt(b3);
+      const px3End = xAt(b3 + spanBars);
+      const py3 = yAt(p3);
+      if (px >= Math.min(px3, px3End) - 5 && px <= Math.max(px3, px3End) + 5 && Math.abs(py - py3) <= 50) {
+        return { id: d.id, part: 'body' };
+      }
+    } else if (d.type === 'sector') {
+      const b3 = typeof d.bar3 === 'number' ? d.bar3 : (d.bar1 + d.bar2) / 2;
+      const p3 = typeof d.price3 === 'number' ? d.price3 : d.price1;
+      const x3 = xAt(b3);
+      const y3 = yAt(p3);
+      const { radius, startAngle, endAngle, anticlockwise } = getSectorAngles(x1, y1, x2, y2, x3, y3);
+      const dist = Math.hypot(px - x1, py - y1);
+      if (dist <= radius + 8) {
+        const ang = Math.atan2(py - y1, px - x1);
+        const norm = (a: number) => ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const a = norm(ang);
+        const s = norm(startAngle);
+        const e = norm(endAngle);
+        const inside = anticlockwise
+          ? s >= e ? a <= s && a >= e : a <= s || a >= e
+          : s <= e ? a >= s && a <= e : a >= s || a <= e;
+        if (inside || dist <= 12) return { id: d.id, part: 'body' };
       }
     } else if (d.type === 'ellipse') {
       const cx = (x1 + x2) / 2;
@@ -387,6 +781,7 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     isSelected,
     isHovered,
     isDraft,
+    bars,
   } = rc;
 
   const rightEdge = w - padRight;
@@ -634,6 +1029,472 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, mx, ly);
+  } else if (d.type === 'datepricerange') {
+    const diff = d.price2 - d.price1;
+    const pct = d.price1 !== 0 ? (diff / d.price1) * 100 : 0;
+    const barsDiff = Math.round(d.bar2 - d.bar1);
+    const up = diff >= 0;
+    const col = up ? '#089981' : '#f23645';
+    const leftX = Math.min(x1, x2);
+    const rightX = Math.max(x1, x2);
+    const topY = Math.min(y1, y2);
+    const botY = Math.max(y1, y2);
+    const rw = Math.max(1, rightX - leftX);
+    const rh = Math.max(1, botY - topY);
+
+    ctx.fillStyle = hexToRgba(col, 0.14);
+    ctx.fillRect(leftX, topY, rw, rh);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(leftX, topY, rw, rh);
+
+    // Internal vertical arrow (price direction) & horizontal arrow (time direction)
+    const mx = (leftX + rightX) / 2;
+    const my = (topY + botY) / 2;
+    ctx.strokeStyle = hexToRgba(col, 0.9);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(mx, y1);
+    ctx.lineTo(mx, y2);
+    ctx.moveTo(x1, my);
+    ctx.lineTo(x2, my);
+    ctx.stroke();
+
+    // Arrowhead on vertical line
+    const vDir = y2 <= y1 ? -1 : 1;
+    ctx.beginPath();
+    ctx.moveTo(mx, y2);
+    ctx.lineTo(mx - 4, y2 - vDir * 6);
+    ctx.moveTo(mx, y2);
+    ctx.lineTo(mx + 4, y2 - vDir * 6);
+    // Arrowhead on horizontal line
+    const hDir = x2 >= x1 ? 1 : -1;
+    ctx.moveTo(x2, my);
+    ctx.lineTo(x2 - hDir * 6, my - 4);
+    ctx.moveTo(x2, my);
+    ctx.lineTo(x2 - hDir * 6, my + 4);
+    ctx.stroke();
+
+    // Compute time duration from bars if available
+    let durText = '';
+    if (bars && bars.length > 0) {
+      const i1 = Math.max(0, Math.min(bars.length - 1, Math.round(d.bar1)));
+      const i2 = Math.max(0, Math.min(bars.length - 1, Math.round(d.bar2)));
+      const dt = Math.abs(bars[i2].time - bars[i1].time);
+      if (dt > 0) durText = `, ${formatDuration(dt)}`;
+    }
+    const line1 = `${diff >= 0 ? '+' : ''}${formatPrice(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
+    const line2 = `${Math.abs(barsDiff)} bars${durText}`;
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    const lw = Math.max(ctx.measureText(line1).width, ctx.measureText(line2).width) + 16;
+    const bh = 32;
+    const by = up ? Math.max(padTop + 6, topY - bh - 6) : Math.min(priceBottom - bh - 6, botY + 6);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(mx - lw / 2, by, lw, bh, 4);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(line1, mx, by + 10);
+    ctx.font = '10px "JetBrains Mono", monospace';
+    ctx.fillText(line2, mx, by + 23);
+  } else if (d.type === 'posforecast') {
+    const up = d.price2 >= d.price1;
+    const col = d.color || (up ? '#089981' : '#f23645');
+    const diff = d.price2 - d.price1;
+    const pct = d.price1 !== 0 ? (diff / d.price1) * 100 : 0;
+    const barsDiff = Math.round(d.bar2 - d.bar1);
+    const halfSpread = Math.max(14, Math.abs(y2 - y1) * 0.24);
+
+    // Expanding forecast cone
+    ctx.fillStyle = hexToRgba(col, fillAlpha);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2 - halfSpread);
+    ctx.lineTo(x2, y2 + halfSpread);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = hexToRgba(col, 0.5);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2 - halfSpread);
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2 + halfSpread);
+    // Vertical entry and target guides
+    ctx.moveTo(x1, y1 - 16);
+    ctx.lineTo(x1, y1 + 16);
+    ctx.moveTo(x2, y2 - halfSpread);
+    ctx.lineTo(x2, y2 + halfSpread);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Center forecast vector + arrowhead
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lineWidth;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const head = 9 + lineWidth;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+    ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+    ctx.closePath();
+    ctx.fill();
+
+    // Forecast label badge
+    const lbl = `${up ? 'BULLISH' : 'BEARISH'} · ${formatPrice(d.price2)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${Math.abs(barsDiff)}b`;
+    ctx.font = 'bold 10px "JetBrains Mono", monospace';
+    const lw = ctx.measureText(lbl).width + 14;
+    const ly = up ? Math.max(padTop + 12, y2 - halfSpread - 12) : Math.min(priceBottom - 12, y2 + halfSpread + 12);
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(x2 - lw / 2, ly - 10, lw, 20, 4);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lbl, x2, ly);
+  } else if (d.type === 'ghostfeed') {
+    const candles = generateGhostCandles(d.id, d.bar1, d.price1, d.bar2, d.price2);
+    const col = d.color || '#2962ff';
+
+    // Subtle centerline guide
+    ctx.strokeStyle = hexToRgba(col, 0.4);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const stepPx = Math.abs(x2 - x1) / Math.max(1, candles.length);
+    const bodyW = Math.max(2, Math.min(9, stepPx * 0.62));
+
+    for (const c of candles) {
+      const cx = xAt(c.bar);
+      const yo = yAt(c.o);
+      const yh = yAt(c.h);
+      const yl = yAt(c.l);
+      const yc = yAt(c.c);
+      const bull = c.c >= c.o;
+      const cCol = bull ? '#089981' : '#f23645';
+
+      ctx.strokeStyle = hexToRgba(cCol, 0.58);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, yh);
+      ctx.lineTo(cx, yl);
+      ctx.stroke();
+
+      ctx.fillStyle = hexToRgba(cCol, 0.36);
+      ctx.strokeStyle = hexToRgba(cCol, 0.72);
+      const top = Math.min(yo, yc);
+      const bh = Math.max(1.5, Math.abs(yc - yo));
+      ctx.fillRect(cx - bodyW / 2, top, bodyW, bh);
+      ctx.strokeRect(cx - bodyW / 2, top, bodyW, bh);
+    }
+
+    // Anchor end dots
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(x1, y1, 3, 0, Math.PI * 2);
+    ctx.arc(x2, y2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (d.type === 'barspattern') {
+    const startB = Math.min(d.bar1, d.bar2);
+    const endB = Math.max(d.bar1, d.bar2);
+    const leftX = Math.min(x1, x2);
+    const rightX = Math.max(x1, x2);
+    const topY = Math.min(y1, y2);
+    const botY = Math.max(y1, y2);
+
+    // Highlight source range
+    ctx.fillStyle = hexToRgba(d.color, 0.08);
+    ctx.fillRect(leftX, topY, Math.max(1, rightX - leftX), Math.max(1, botY - topY));
+    ctx.strokeStyle = hexToRgba(d.color, 0.55);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.strokeRect(leftX, topY, Math.max(1, rightX - leftX), Math.max(1, botY - topY));
+    ctx.setLineDash([]);
+
+    // Resolve normalized pattern bars from snapshot or live slice
+    const pat =
+      d.patternBars && d.patternBars.length > 0
+        ? d.patternBars
+        : bars && bars.length > 0
+          ? capturePatternSnapshot(bars, startB, endB)
+          : [];
+
+    if (pat.length > 0) {
+      const destBar = typeof d.bar3 === 'number' ? d.bar3 : Math.round(endB) + 2;
+      const destPrice = typeof d.price3 === 'number' ? d.price3 : d.price2;
+      const barPx = Math.max(2, Math.abs(xAt(destBar + 1) - xAt(destBar)));
+      const bodyW = Math.max(2, Math.min(10, barPx * 0.65));
+
+      // Connector dashed line from source end to projected start
+      const projX0 = xAt(destBar);
+      const projY0 = yAt(destPrice);
+      ctx.strokeStyle = hexToRgba(d.color, 0.45);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(rightX, y2);
+      ctx.lineTo(projX0, projY0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (let i = 0; i < pat.length; i++) {
+        const pb = pat[i];
+        const cx = xAt(destBar + i);
+        const o = destPrice * (1 + pb.o);
+        const hVal = destPrice * (1 + pb.h);
+        const lVal = destPrice * (1 + pb.l);
+        const c = destPrice * (1 + pb.c);
+        const bull = c >= o;
+        const cCol = bull ? '#089981' : '#f23645';
+        const yo = yAt(o);
+        const yc = yAt(c);
+
+        ctx.strokeStyle = hexToRgba(cCol, 0.65);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, yAt(hVal));
+        ctx.lineTo(cx, yAt(lVal));
+        ctx.stroke();
+
+        ctx.fillStyle = hexToRgba(cCol, 0.35);
+        ctx.strokeStyle = hexToRgba(cCol, 0.78);
+        ctx.fillRect(cx - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1.5, Math.abs(yc - yo)));
+        ctx.strokeRect(cx - bodyW / 2, Math.min(yo, yc), bodyW, Math.max(1.5, Math.abs(yc - yo)));
+      }
+      // Subtle label above projected pattern
+      if (isSelected || isHovered || isDraft) {
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.fillStyle = d.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'bottom';
+        ctx.fillText(`Pattern (${pat.length} bars)`, projX0, projY0 - 14);
+      }
+    }
+  } else if (d.type === 'sector') {
+    const b3 = typeof d.bar3 === 'number' ? d.bar3 : (d.bar1 + d.bar2) / 2;
+    const p3 = typeof d.price3 === 'number' ? d.price3 : d.price1;
+    const x3 = xAt(b3);
+    const y3 = yAt(p3);
+    const { radius, startAngle, endAngle, anticlockwise, deg } = getSectorAngles(x1, y1, x2, y2, x3, y3);
+
+    ctx.fillStyle = hexToRgba(d.color, fillAlpha);
+    ctx.strokeStyle = d.color;
+    ctx.lineWidth = lineWidth;
+    ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.arc(x1, y1, radius, startAngle, endAngle, anticlockwise);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (isSelected || isDraft || isHovered) {
+      const midAng = startAngle + (endAngle - startAngle) / 2;
+      const lx = x1 + Math.cos(midAng) * Math.min(radius * 0.55, 64);
+      const ly = y1 + Math.sin(midAng) * Math.min(radius * 0.55, 64);
+      const txt = `${deg.toFixed(1)}°`;
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(txt).width + 10;
+      ctx.fillStyle = isDark ? 'rgba(30,34,45,0.92)' : 'rgba(255,255,255,0.94)';
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = 1;
+      ctx.fillRect(lx - tw / 2, ly - 9, tw, 18);
+      ctx.strokeRect(lx - tw / 2, ly - 9, tw, 18);
+      ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, lx, ly);
+    }
+  } else if (d.type === 'avwap') {
+    const col = d.color || '#2962ff';
+    if (bars && bars.length > 0) {
+      const pts = computeAnchoredVwap(bars, d.bar1);
+      if (pts.length > 0) {
+        const showBands = Boolean(d.showVwapBands);
+        if (showBands && pts.length > 1) {
+          // ±1σ shaded band
+          ctx.fillStyle = hexToRgba(col, 0.09);
+          ctx.beginPath();
+          ctx.moveTo(xAt(pts[0].bar), yAt(pts[0].vwap + pts[0].std));
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(xAt(pts[i].bar), yAt(pts[i].vwap + pts[i].std));
+          }
+          for (let i = pts.length - 1; i >= 0; i--) {
+            ctx.lineTo(xAt(pts[i].bar), yAt(pts[i].vwap - pts[i].std));
+          }
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.strokeStyle = hexToRgba(col, 0.5);
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(xAt(pts[0].bar), yAt(pts[0].vwap + pts[0].std));
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(xAt(pts[i].bar), yAt(pts[i].vwap + pts[i].std));
+          ctx.moveTo(xAt(pts[0].bar), yAt(pts[0].vwap - pts[0].std));
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(xAt(pts[i].bar), yAt(pts[i].vwap - pts[i].std));
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Main Anchored VWAP line
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isSelected || isHovered ? Math.max(2.2, lineWidth) : lineWidth;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(xAt(pts[0].bar), yAt(pts[0].vwap));
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(xAt(pts[i].bar), yAt(pts[i].vwap));
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Anchor point ring
+        const startX = xAt(pts[0].bar);
+        const startY = yAt(pts[0].vwap);
+        ctx.fillStyle = isDark ? '#141416' : '#ffffff';
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(startX, startY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Compact end label
+        if (d.showStats !== false) {
+          const last = pts[pts.length - 1];
+          const lx = Math.min(rightEdge - 4, xAt(last.bar) + 6);
+          const ly = yAt(last.vwap);
+          const txt = `AVWAP ${formatPrice(last.vwap)}`;
+          ctx.font = 'bold 10px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(txt).width + 10;
+          const bx = Math.max(padLeft + 2, Math.min(rightEdge - tw - 2, lx));
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.roundRect(bx, ly - 9, tw, 18, 3);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(txt, bx + tw / 2, ly);
+        }
+      }
+    }
+  } else if (d.type === 'frvp' || d.type === 'avp') {
+    const isAnchored = d.type === 'avp';
+    const col = d.color || '#2962ff';
+    if (bars && bars.length > 0) {
+      const endBar = isAnchored ? bars.length - 1 : d.bar2;
+      const vp = computeVolumeProfile(
+        bars,
+        d.bar1,
+        endBar,
+        d.profileRows ?? 24,
+        d.valueAreaPct ?? 70
+      );
+      if (vp) {
+        const leftX = xAt(vp.startIdx);
+        const rightX = xAt(vp.endIdx);
+        const spanW = Math.max(12, rightX - leftX);
+        const maxBarW = Math.max(36, Math.min(200, spanW * 0.42));
+        const showVA = d.showValueArea !== false;
+
+        // Subtle vertical range boundary box
+        const topY = yAt(vp.maxPrice);
+        const botY = yAt(vp.minPrice);
+        ctx.fillStyle = hexToRgba(col, 0.04);
+        ctx.fillRect(leftX, topY, spanW, Math.max(1, botY - topY));
+
+        ctx.strokeStyle = hexToRgba(col, isSelected || isHovered ? 0.75 : 0.35);
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(leftX, padTop);
+        ctx.lineTo(leftX, priceBottom);
+        if (!isAnchored) {
+          ctx.moveTo(rightX, padTop);
+          ctx.lineTo(rightX, priceBottom);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Up/Down horizontal volume histogram bars
+        for (const bin of vp.bins) {
+          const yTop = yAt(bin.high);
+          const yBot = yAt(bin.low);
+          const bh = Math.max(1.2, Math.abs(yBot - yTop) - 0.8);
+          const yDraw = Math.min(yTop, yBot) + 0.4;
+          const upW = (bin.upVol / vp.maxBinVol) * maxBarW;
+          const downW = (bin.downVol / vp.maxBinVol) * maxBarW;
+          const alpha = !showVA || bin.inValueArea ? 0.68 : 0.28;
+
+          if (upW > 0.3) {
+            ctx.fillStyle = `rgba(38,166,154,${alpha})`;
+            ctx.fillRect(leftX, yDraw, upW, bh);
+          }
+          if (downW > 0.3) {
+            ctx.fillStyle = `rgba(239,83,80,${alpha})`;
+            ctx.fillRect(leftX + upW, yDraw, downW, bh);
+          }
+        }
+
+        // Value Area High & Low dashed lines
+        if (showVA) {
+          const yVah = yAt(vp.vahPrice);
+          const yVal = yAt(vp.valPrice);
+          ctx.strokeStyle = hexToRgba(col, 0.65);
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(leftX, yVah);
+          ctx.lineTo(rightX, yVah);
+          ctx.moveTo(leftX, yVal);
+          ctx.lineTo(rightX, yVal);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // Point of Control (POC) prominent line
+        const yPoc = Math.round(yAt(vp.pocPrice)) + 0.5;
+        ctx.strokeStyle = '#f23645';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(leftX, yPoc);
+        ctx.lineTo(rightX, yPoc);
+        ctx.stroke();
+
+        // Compact POC badge
+        const pocTxt = `POC ${formatPrice(vp.pocPrice)}`;
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(pocTxt).width + 10;
+        const bx = Math.max(leftX + 4, Math.min(rightEdge - tw - 2, rightX - tw - 4));
+        ctx.fillStyle = '#f23645';
+        ctx.beginPath();
+        ctx.roundRect(bx, yPoc - 18, tw, 16, 3);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(pocTxt, bx + tw / 2, yPoc - 10);
+      }
+    }
   } else if (d.type === 'channel') {
     const off = getChannelOffsetPrice(d);
     const y1b = yAt(d.price1 + off);

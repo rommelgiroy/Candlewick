@@ -35,6 +35,7 @@ import type {
 import { DEFAULT_CHART_SETTINGS } from './ChartSettingsModal';
 import {
   DRAWING_COLORS,
+  capturePatternSnapshot,
   hitTestDrawings,
   renderDrawingItem,
   type DrawingHitPart,
@@ -1059,6 +1060,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         yAt: g.yAt,
         formatPrice,
         formatBarDate: formatBarDateAt,
+        bars: bArr,
       };
       for (const d of dArr) {
         if (d.visible === false) continue;
@@ -1117,13 +1119,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         tool !== 'hray' &&
         tool !== 'vline' &&
         tool !== 'crossline' &&
+        tool !== 'avwap' &&
+        tool !== 'avp' &&
         tool !== 'brush' &&
         tool !== 'highlighter' &&
         tool !== 'path'
       ) {
         const isLongShort = tool === 'longpos' || tool === 'shortpos';
         const isChan = tool === 'channel';
-        const isThreePoint = tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext';
+        const isThreePoint =
+          tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext' || tool === 'sector';
         const preview: ChartDrawing = {
           id: '__draft__',
           type: tool,
@@ -1131,7 +1136,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           price1: draft.price1,
           bar2: draft.stage === 2 ? draft.bar2 : hover.barFloat,
           price2: draft.stage === 2 ? draft.price2 : hover.price,
-          bar3: isThreePoint && draft.stage === 2 ? hover.barFloat : undefined,
+          bar3:
+            isThreePoint && draft.stage === 2
+              ? hover.barFloat
+              : tool === 'barspattern'
+                ? Math.round(Math.max(draft.bar1, hover.barFloat)) + 2
+                : undefined,
           price3:
             isChan && draft.stage === 2
               ? (() => {
@@ -1141,22 +1151,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 })()
               : isThreePoint && draft.stage === 2
                 ? hover.price
-                : isLongShort
-                  ? (() => {
-                      const dDist = Math.abs(hover.price - draft.price1) || Math.abs(draft.price1) * 0.01;
-                      return tool === 'longpos' ? draft.price1 - dDist * 0.5 : draft.price1 + dDist * 0.5;
-                    })()
-                  : undefined,
+                : tool === 'barspattern'
+                  ? hover.price
+                  : isLongShort
+                    ? (() => {
+                        const dDist = Math.abs(hover.price - draft.price1) || Math.abs(draft.price1) * 0.01;
+                        return tool === 'longpos' ? draft.price1 - dDist * 0.5 : draft.price1 + dDist * 0.5;
+                      })()
+                    : undefined,
           color:
             tool === 'rect' || tool === 'longpos' || tool === 'pricerange'
               ? '#0fa981'
               : tool === 'shortpos'
                 ? '#e53945'
-                : tool === 'ellipse' || tool === 'triangle'
-                  ? '#ab47bc'
-                  : tool === 'fibext' || tool === 'pitchfork'
-                    ? '#ff9800'
-                    : '#2962ff',
+                : tool === 'posforecast'
+                  ? hover.price >= draft.price1
+                    ? '#0fa981'
+                    : '#e53945'
+                  : tool === 'ellipse' || tool === 'triangle' || tool === 'sector'
+                    ? '#ab47bc'
+                    : tool === 'fibext' || tool === 'pitchfork'
+                      ? '#ff9800'
+                      : '#2962ff',
           fillOpacity: 0.14,
         };
         renderDrawingItem(preview, {
@@ -1168,35 +1184,139 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    // Measure ruler box
+    // Measure ruler box (TradingView style: blue up / red down, internal arrows, 2-3 line stats pill)
     const mb = measureRef.current;
     if (mb) {
       const x1 = g.xAt(mb.bar1);
       const y1 = g.yAt(mb.price1);
       const x2 = g.xAt(mb.bar2);
       const y2 = g.yAt(mb.price2);
+      const leftX = Math.min(x1, x2);
+      const rightX = Math.max(x1, x2);
+      const topY = Math.min(y1, y2);
+      const botY = Math.max(y1, y2);
+      const rw = rightX - leftX;
+      const rh = botY - topY;
+      const midX = (leftX + rightX) / 2;
+      const midY = (topY + botY) / 2;
+
       const diff = mb.price2 - mb.price1;
       const pct = mb.price1 !== 0 ? (diff / mb.price1) * 100 : 0;
       const barsDiff = Math.round(mb.bar2 - mb.bar1);
+      const absBars = Math.abs(barsDiff);
       const up = diff >= 0;
+      const col = up ? '#2962ff' : '#f23645';
+      const fillCol = up ? 'rgba(41,98,255,0.20)' : 'rgba(242,54,69,0.20)';
 
-      ctx.fillStyle = up ? 'rgba(8,153,129,0.16)' : 'rgba(242,54,69,0.16)';
-      ctx.fillRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-      ctx.strokeStyle = up ? bull : bear;
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+      // Translucent filled zone (no heavy outer border, matching TradingView)
+      ctx.fillStyle = fillCol;
+      ctx.fillRect(leftX, topY, Math.max(1, rw), Math.max(1, rh));
 
-      const label = `${diff >= 0 ? '+' : ''}${formatPrice(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%) · ${barsDiff} bars`;
-      ctx.font = 'bold 10px "JetBrains Mono", monospace';
-      const lw = ctx.measureText(label).width + 14;
-      const cx = (x1 + x2) / 2;
-      const cy = Math.max(PAD_TOP + 14, Math.min(y1, y2) - 14);
-      ctx.fillStyle = up ? bull : bear;
-      ctx.fillRect(cx - lw / 2, cy - 10, lw, 20);
+      // Subtle centerline arrows (vertical price direction & horizontal time direction)
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.5;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      if (rh >= 4) {
+        const vDir = y2 <= y1 ? -1 : 1;
+        ctx.beginPath();
+        ctx.moveTo(midX, y1);
+        ctx.lineTo(midX, y2);
+        if (rh >= 10) {
+          ctx.moveTo(midX - 4.5, y2 - vDir * 6);
+          ctx.lineTo(midX, y2);
+          ctx.lineTo(midX + 4.5, y2 - vDir * 6);
+        }
+        ctx.stroke();
+      }
+
+      if (rw >= 4) {
+        const hDir = x2 >= x1 ? 1 : -1;
+        ctx.beginPath();
+        ctx.moveTo(x1, midY);
+        ctx.lineTo(x2, midY);
+        if (rw >= 10) {
+          ctx.moveTo(x2 - hDir * 6, midY - 4.5);
+          ctx.lineTo(x2, midY);
+          ctx.lineTo(x2 - hDir * 6, midY + 4.5);
+        }
+        ctx.stroke();
+      }
+
+      // Compute exact elapsed duration & total volume from bar slice
+      let durText = '';
+      let volSum = 0;
+      if (bArr.length > 0) {
+        const iA = Math.max(0, Math.min(bArr.length - 1, Math.round(Math.min(mb.bar1, mb.bar2))));
+        const iB = Math.max(0, Math.min(bArr.length - 1, Math.round(Math.max(mb.bar1, mb.bar2))));
+        const dt = Math.abs(bArr[iB].time - bArr[iA].time);
+        if (dt > 0) {
+          const mins = Math.floor(dt / 60);
+          const hrs = Math.floor(mins / 60);
+          const days = Math.floor(hrs / 24);
+          if (days > 0) {
+            const remH = hrs % 24;
+            durText = remH > 0 ? `, ${days}d ${remH}h` : `, ${days}d`;
+          } else if (hrs > 0) {
+            const remM = mins % 60;
+            durText = remM > 0 ? `, ${hrs}h ${remM}m` : `, ${hrs}h`;
+          } else if (mins > 0) {
+            durText = `, ${mins}m`;
+          } else {
+            durText = `, ${Math.round(dt)}s`;
+          }
+        }
+        for (let k = iA; k <= iB; k++) {
+          const v = bArr[k]?.volume;
+          if (Number.isFinite(v) && v > 0) volSum += v;
+        }
+      }
+
+      const fmtVol = (v: number): string => {
+        if (v >= 1e12) return `${(v / 1e12).toFixed(2)}T`;
+        if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+        if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+        if (v >= 1e3) return `${(v / 1e3).toFixed(2)}K`;
+        return v >= 10 ? v.toFixed(0) : v.toFixed(2);
+      };
+
+      const sign = diff > 0 ? '+' : '';
+      const line1 = `${sign}${formatPrice(diff)} (${sign}${pct.toFixed(2)}%)`;
+      const line2 = `${absBars} ${absBars === 1 ? 'bar' : 'bars'}${durText}`;
+      const line3 = volSum > 0 ? `Vol ${fmtVol(volSum)}` : '';
+
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      const w1 = ctx.measureText(line1).width;
+      ctx.font = '500 11px "JetBrains Mono", monospace';
+      const w2 = ctx.measureText(line2).width;
+      const w3 = line3 ? ctx.measureText(line3).width : 0;
+
+      const boxW = Math.max(w1, w2, w3) + 20;
+      const lineH = 15;
+      const padV = 6;
+      const linesCount = line3 ? 3 : 2;
+      const boxH = linesCount * lineH + padV * 2;
+
+      const bx = Math.max(PAD_LEFT + 4, Math.min(g.w - PAD_RIGHT - boxW - 4, midX - boxW / 2));
+      const desiredY = up ? topY - boxH - 8 : botY + 8;
+      const by = Math.max(PAD_TOP + 6, Math.min(PAD_TOP + g.priceH - boxH - 6, desiredY));
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, boxW, boxH, 4);
+      ctx.fill();
+
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, cx, cy);
+      ctx.font = '600 11px "JetBrains Mono", monospace';
+      ctx.fillText(line1, bx + boxW / 2, by + padV + lineH * 0.5);
+      ctx.font = '500 11px "JetBrains Mono", monospace';
+      ctx.fillText(line2, bx + boxW / 2, by + padV + lineH * 1.5);
+      if (line3) {
+        ctx.fillText(line3, bx + boxW / 2, by + padV + lineH * 2.5);
+      }
     }
 
     ctx.restore(); // end main plot clip
@@ -1216,6 +1336,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         yAt: g.yAt,
         formatPrice,
         formatBarDate: formatBarDateAt,
+        bars: bArr,
       };
       for (const d of dArr) {
         if (d.visible === false) continue;
@@ -1226,6 +1347,37 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           isHovered: d.id === hoveredDrawingIdRef.current && tool === 'crosshair',
           isDraft: false,
         });
+      }
+    }
+
+    // 9b2. Unclipped Measure Ruler Axis Range Highlights (TradingView signature strip)
+    if (mb) {
+      const mx1 = g.xAt(mb.bar1);
+      const mx2 = g.xAt(mb.bar2);
+      const my1 = g.yAt(mb.price1);
+      const my2 = g.yAt(mb.price2);
+      const up = mb.price2 >= mb.price1;
+      const stripCol = up ? 'rgba(41,98,255,0.22)' : 'rgba(242,54,69,0.22)';
+      const lineCol = up ? '#2962ff' : '#f23645';
+
+      // Right price axis range band
+      const yTop = Math.max(PAD_TOP, Math.min(my1, my2));
+      const yBot = Math.min(PAD_TOP + g.priceH, Math.max(my1, my2));
+      if (yBot > yTop) {
+        ctx.fillStyle = stripCol;
+        ctx.fillRect(g.w - PAD_RIGHT, yTop, PAD_RIGHT, yBot - yTop);
+        ctx.fillStyle = lineCol;
+        ctx.fillRect(g.w - PAD_RIGHT, yTop, 2, yBot - yTop);
+      }
+
+      // Bottom time axis range band
+      const xLeft = Math.max(PAD_LEFT, Math.min(mx1, mx2));
+      const xRight = Math.min(g.w - PAD_RIGHT, Math.max(mx1, mx2));
+      if (xRight > xLeft) {
+        ctx.fillStyle = stripCol;
+        ctx.fillRect(xLeft, g.h - PAD_BOTTOM, xRight - xLeft, PAD_BOTTOM);
+        ctx.fillStyle = lineCol;
+        ctx.fillRect(xLeft, g.h - PAD_BOTTOM, xRight - xLeft, 2);
       }
     }
 
@@ -1971,7 +2123,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   useEffect(() => {
     draftRef.current = null;
     pathPointsRef.current = [];
-    if (activeTool !== 'measure') measureRef.current = null;
+    if (activeTool !== 'measure' && activeTool !== 'crosshair') measureRef.current = null;
     if (activeTool !== 'crosshair') setSelectedId(null);
     scheduleRender();
   }, [activeTool, scheduleRender]);
@@ -2238,6 +2390,22 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     // 3. Crosshair / Select / Pan mode
     if (tool === 'crosshair') {
+      // 3.0 TradingView quick Measure Ruler: Shift+Click starts a ruler, click dismisses/locks it
+      if (measureRef.current && !measureRef.current.locked) {
+        measureRef.current = { ...measureRef.current, bar2: pt.barFloat, price2: pt.price, locked: true };
+        scheduleRender();
+        return;
+      }
+      if (e.shiftKey && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
+        measureRef.current = { bar1: pt.barFloat, price1: pt.price, bar2: pt.barFloat, price2: pt.price, locked: false };
+        scheduleRender();
+        return;
+      }
+      if (measureRef.current && measureRef.current.locked) {
+        measureRef.current = null;
+        scheduleRender();
+      }
+
       // 3a. Interactive Position SL/TP/Entry bracket hit-testing (highest priority on main price pane)
       const posObj = dataRef.current.positionOverlay;
       if (posObj && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
@@ -2290,7 +2458,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           PAD_LEFT,
           rightEdge,
           PAD_TOP,
-          PAD_TOP + g.priceH
+          PAD_TOP + g.priceH,
+          dataRef.current.bars
         );
         if (hit) {
           const found = dataRef.current.drawings.find((d) => d.id === hit.id);
@@ -2396,6 +2565,37 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       });
       return;
     }
+    if (tool === 'avwap') {
+      commitDrawing({
+        id: `d-${Date.now()}`,
+        type: 'avwap',
+        bar1: Math.round(pt.barFloat),
+        price1: pt.price,
+        bar2: Math.round(pt.barFloat),
+        price2: pt.price,
+        color: '#2962ff',
+        lineWidth: 2,
+        lineStyle: 'solid',
+        showStats: true,
+        showVwapBands: false,
+      });
+      return;
+    }
+    if (tool === 'avp') {
+      commitDrawing({
+        id: `d-${Date.now()}`,
+        type: 'avp',
+        bar1: Math.round(pt.barFloat),
+        price1: pt.price,
+        bar2: Math.max(0, dataRef.current.bars.length - 1),
+        price2: pt.price,
+        color: '#2962ff',
+        profileRows: 24,
+        showValueArea: true,
+        valueAreaPct: 70,
+      });
+      return;
+    }
     if (tool === 'text') {
       setTextModal({ x: Math.min(g.w - 220, Math.max(12, x)), y: Math.min(g.h - 90, Math.max(40, y)), bar: pt.barFloat, price: pt.price, value: '' });
       return;
@@ -2418,20 +2618,29 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
-    // 7. Measure Ruler Tool
+    // 7. Measure Ruler Tool (TradingView workflow: click start -> move -> click lock -> click clear)
     if (tool === 'measure') {
-      if (!measureRef.current || measureRef.current.locked) {
+      if (!measureRef.current) {
         measureRef.current = { bar1: pt.barFloat, price1: pt.price, bar2: pt.barFloat, price2: pt.price, locked: false };
-      } else {
+      } else if (!measureRef.current.locked) {
         measureRef.current = { ...measureRef.current, bar2: pt.barFloat, price2: pt.price, locked: true };
+      } else {
+        measureRef.current = null;
+        if (!dataRef.current.stayInDrawingMode) {
+          dataRef.current.onFinishTool?.();
+        }
       }
       scheduleRender();
       return;
     }
 
-    // 8. Two-click and 3-click (channel, triangle, pitchfork, fibext) tools
+    // 8. Two-click and 3-click (channel, triangle, pitchfork, fibext, sector) tools
     const isThreeClick =
-      tool === 'channel' || tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext';
+      tool === 'channel' ||
+      tool === 'triangle' ||
+      tool === 'pitchfork' ||
+      tool === 'fibext' ||
+      tool === 'sector';
     const draft = draftRef.current;
     if (!draft) {
       draftRef.current = { stage: 1, bar1: pt.barFloat, price1: pt.price, bar2: pt.barFloat, price2: pt.price };
@@ -2465,7 +2674,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
-    if ((tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext') && draft.stage === 2) {
+    if (
+      (tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext' || tool === 'sector') &&
+      draft.stage === 2
+    ) {
       commitDrawing({
         id: `d-${Date.now()}`,
         type: tool,
@@ -2475,7 +2687,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         price2: draft.price2,
         bar3: pt.barFloat,
         price3: pt.price,
-        color: tool === 'triangle' ? '#ab47bc' : '#ff9800',
+        color: tool === 'triangle' || tool === 'sector' ? '#ab47bc' : '#ff9800',
         lineWidth: 2,
         fillOpacity: 0.14,
       });
@@ -2487,6 +2699,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     // Complete 2-click drawing
     const isLongShort = tool === 'longpos' || tool === 'shortpos';
     const dDist = Math.abs(pt.price - draft.price1) || Math.abs(draft.price1) * 0.015;
+    const isBarsPattern = tool === 'barspattern';
+    const patternBars = isBarsPattern
+      ? capturePatternSnapshot(dataRef.current.bars, draft.bar1, pt.barFloat)
+      : undefined;
+    const endBarMax = Math.max(draft.bar1, pt.barFloat);
+    const barEndIdx = Math.max(0, Math.min(dataRef.current.bars.length - 1, Math.round(endBarMax)));
+    const destPrice =
+      isBarsPattern && dataRef.current.bars[barEndIdx]
+        ? dataRef.current.bars[barEndIdx].close
+        : pt.price;
     commitDrawing({
       id: `d-${Date.now()}`,
       type: tool,
@@ -2494,19 +2716,30 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       price1: draft.price1,
       bar2: pt.barFloat,
       price2: pt.price,
+      bar3: isBarsPattern ? Math.round(endBarMax) + 2 : undefined,
       price3: isLongShort
         ? tool === 'longpos'
           ? draft.price1 - dDist * 0.5
           : draft.price1 + dDist * 0.5
-        : undefined,
+        : isBarsPattern
+          ? destPrice
+          : undefined,
+      patternBars,
+      profileRows: tool === 'frvp' ? 24 : undefined,
+      showValueArea: tool === 'frvp' ? true : undefined,
+      valueAreaPct: tool === 'frvp' ? 70 : undefined,
       color:
         tool === 'rect' || tool === 'longpos' || tool === 'pricerange'
           ? '#0fa981'
           : tool === 'shortpos'
             ? '#e53945'
-            : tool === 'ellipse'
-              ? '#ab47bc'
-              : '#2962ff',
+            : tool === 'posforecast'
+              ? pt.price >= draft.price1
+                ? '#0fa981'
+                : '#e53945'
+              : tool === 'ellipse'
+                ? '#ab47bc'
+                : '#2962ff',
       lineWidth: 2,
       lineStyle: 'solid',
       fillOpacity: 0.15,
@@ -2658,7 +2891,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const db = pt.barFloat - drag.startBar;
       const dp = pt.price - drag.startPrice;
       const o = drag.orig;
-      const shift3Point = o.type === 'triangle' || o.type === 'pitchfork' || o.type === 'fibext';
+      const shift3Point =
+        o.type === 'triangle' ||
+        o.type === 'pitchfork' ||
+        o.type === 'fibext' ||
+        o.type === 'sector' ||
+        o.type === 'barspattern';
       const updated: ChartDrawing = {
         ...o,
         bar1: o.bar1 + db,
@@ -2682,16 +2920,39 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const o = drag.orig;
       let updated: ChartDrawing = { ...o };
       if (drag.part === 'p1') {
-        updated.bar1 = o.type === 'vline' || o.type === 'crossline' ? Math.round(pt.barFloat) : pt.barFloat;
+        updated.bar1 =
+          o.type === 'vline' || o.type === 'crossline' || o.type === 'avwap' || o.type === 'avp'
+            ? Math.round(pt.barFloat)
+            : pt.barFloat;
         updated.price1 = pt.price;
+        if (o.type === 'barspattern') {
+          updated.patternBars = capturePatternSnapshot(
+            dataRef.current.bars,
+            updated.bar1,
+            updated.bar2
+          );
+        }
       } else if (drag.part === 'p2') {
         updated.bar2 = pt.barFloat;
         updated.price2 = pt.price;
+        if (o.type === 'barspattern') {
+          updated.patternBars = capturePatternSnapshot(
+            dataRef.current.bars,
+            updated.bar1,
+            updated.bar2
+          );
+        }
       } else if (drag.part === 'p3') {
         if (o.type === 'channel') {
           const midBase = (o.price1 + o.price2) / 2;
           updated.price3 = pt.price - midBase;
-        } else if (o.type === 'triangle' || o.type === 'pitchfork' || o.type === 'fibext') {
+        } else if (
+          o.type === 'triangle' ||
+          o.type === 'pitchfork' ||
+          o.type === 'fibext' ||
+          o.type === 'sector' ||
+          o.type === 'barspattern'
+        ) {
           updated.bar3 = pt.barFloat;
           updated.price3 = pt.price;
         } else {
@@ -2759,7 +3020,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             PAD_LEFT,
             rightEdge,
             PAD_TOP,
-            PAD_TOP + g.priceH
+            PAD_TOP + g.priceH,
+            dataRef.current.bars
           );
           hoveredDrawingIdRef.current = hit?.id ?? null;
           setCursorCss(hit ? (hit.part === 'body' ? 'move' : 'pointer') : 'crosshair');
@@ -2894,7 +3156,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         PAD_LEFT,
         g.w - PAD_RIGHT,
         PAD_TOP,
-        PAD_TOP + g.priceH
+        PAD_TOP + g.priceH,
+        dataRef.current.bars
       );
       if (hit) {
         const d = dataRef.current.drawings.find((item) => item.id === hit.id);
@@ -3478,15 +3741,40 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                                 : draftRef.current.stage === 1
                                   ? 'Click end of baseline'
                                   : 'Click to set channel width'
-                              : activeTool === 'triangle' || activeTool === 'pitchfork' || activeTool === 'fibext'
+                              : activeTool === 'triangle' ||
+                                  activeTool === 'pitchfork' ||
+                                  activeTool === 'fibext' ||
+                                  activeTool === 'sector'
                                 ? !draftRef.current
-                                  ? 'Click point A (1 of 3)'
+                                  ? activeTool === 'sector'
+                                    ? 'Click sector center (1 of 3)'
+                                    : 'Click point A (1 of 3)'
                                   : draftRef.current.stage === 1
-                                    ? 'Click point B (2 of 3)'
-                                    : 'Click point C (3 of 3)'
-                                : activeTool === 'measure'
-                                  ? 'Click start & end points to measure'
-                                  : 'Click two points to place · Esc to cancel'}
+                                    ? activeTool === 'sector'
+                                      ? 'Click start edge (2 of 3)'
+                                      : 'Click point B (2 of 3)'
+                                    : activeTool === 'sector'
+                                      ? 'Click end angle (3 of 3)'
+                                      : 'Click point C (3 of 3)'
+                                : activeTool === 'avwap'
+                                  ? 'Click a bar to anchor VWAP'
+                                  : activeTool === 'avp'
+                                    ? 'Click a bar to anchor Volume Profile'
+                                    : activeTool === 'frvp'
+                                      ? 'Click start & end bars for Volume Profile'
+                                      : activeTool === 'barspattern'
+                                        ? 'Click start & end bars to clone pattern'
+                                        : activeTool === 'ghostfeed'
+                                          ? 'Click start & end points for Ghost feed'
+                                          : activeTool === 'posforecast'
+                                            ? 'Click entry & target points to forecast'
+                                            : activeTool === 'measure'
+                                              ? !measureRef.current
+                                                ? 'Click start point (or Shift+Click anytime)'
+                                                : !measureRef.current.locked
+                                                  ? 'Move to measure · Click to lock'
+                                                  : 'Click anywhere or Esc to clear'
+                                              : 'Click two points to place · Esc to cancel'}
         </div>
       )}
 

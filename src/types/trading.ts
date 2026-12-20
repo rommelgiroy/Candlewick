@@ -118,8 +118,16 @@ export type DrawingTool =
   | 'pitchfork'
   | 'longpos'
   | 'shortpos'
+  | 'posforecast'
+  | 'barspattern'
+  | 'ghostfeed'
+  | 'sector'
+  | 'avwap'
+  | 'frvp'
+  | 'avp'
   | 'pricerange'
   | 'daterange'
+  | 'datepricerange'
   | 'measure'
   | 'rect'
   | 'ellipse'
@@ -166,6 +174,13 @@ export interface ChartDrawing {
   // Position Tool Settings (Long / Short)
   accountSize?: number;
   riskPct?: number;
+  // Volume Profile & Anchored VWAP Settings
+  profileRows?: number;
+  showValueArea?: boolean;
+  valueAreaPct?: number;
+  showVwapBands?: boolean;
+  // Bars Pattern Snapshot (relative normalized candles captured at creation)
+  patternBars?: Array<{ o: number; h: number; l: number; c: number }>;
   // Generic Stats & Display Options
   showStats?: boolean;
   fontSize?: number;

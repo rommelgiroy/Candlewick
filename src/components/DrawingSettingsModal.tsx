@@ -28,10 +28,18 @@ const DRAWING_TITLES: Record<string, string> = {
   fib: 'Fib Retracement',
   fibext: 'Trend-Based Fib Extension',
   pitchfork: 'Pitchfork',
-  longpos: 'Long Position',
-  shortpos: 'Short Position',
-  pricerange: 'Price Range',
-  daterange: 'Date Range',
+  longpos: 'Long position',
+  shortpos: 'Short position',
+  posforecast: 'Position forecast',
+  barspattern: 'Bars pattern',
+  ghostfeed: 'Ghost feed',
+  sector: 'Sector',
+  avwap: 'Anchored VWAP',
+  frvp: 'Fixed range volume profile',
+  avp: 'Anchored volume profile',
+  pricerange: 'Price range',
+  daterange: 'Date range',
+  datepricerange: 'Date and price range',
   rect: 'Rectangle',
   ellipse: 'Ellipse',
   triangle: 'Triangle',
@@ -437,11 +445,102 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
               )}
 
+              {/* Anchored VWAP Settings */}
+              {drawing.type === 'avwap' && (
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2 text-xs">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
+                    Anchored VWAP Options
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showVwapBands ?? false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showVwapBands: e.target.checked })
+                        }
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Show ±1σ Std Dev Bands</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showStats !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showStats: e.target.checked })
+                        }
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                      />
+                      <span>Show Price Label</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {/* Volume Profile Settings (FRVP / AVP) */}
+              {(drawing.type === 'frvp' || drawing.type === 'avp') && (
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-3 text-xs">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
+                    Volume Profile Options
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="space-y-1">
+                      <span className="text-[#7a7a82]">Row Count (Bins)</span>
+                      <input
+                        type="number"
+                        min="8"
+                        max="60"
+                        step="1"
+                        value={drawing.profileRows ?? 24}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            profileRows: Math.max(8, Math.min(60, parseInt(e.target.value) || 24)),
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#7a7a82]">Value Area (%)</span>
+                      <input
+                        type="number"
+                        min="10"
+                        max="95"
+                        step="1"
+                        value={drawing.valueAreaPct ?? 70}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            valueAreaPct: Math.max(10, Math.min(95, parseInt(e.target.value) || 70)),
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      />
+                    </label>
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={drawing.showValueArea !== false}
+                      onChange={(e) =>
+                        onUpdate({ ...drawing, showValueArea: e.target.checked })
+                      }
+                      className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                    />
+                    <span>Highlight Value Area (VAH / VAL)</span>
+                  </label>
+                </div>
+              )}
+
               {/* Fill Opacity for shapes */}
               {(drawing.type === 'rect' ||
                 drawing.type === 'ellipse' ||
                 drawing.type === 'triangle' ||
                 drawing.type === 'channel' ||
+                drawing.type === 'sector' ||
+                drawing.type === 'posforecast' ||
                 drawing.type === 'fib' ||
                 drawing.type === 'fibext') && (
                 <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
