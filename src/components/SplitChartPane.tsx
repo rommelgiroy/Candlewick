@@ -202,7 +202,7 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
       </div>
 
       {/* Chart Canvas Area */}
-      <div className="flex-1 min-h-0 min-w-0 relative">
+      <div className="flex-1 min-h-0 min-w-0 relative flex flex-col">
         {error && !dataset ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-xs text-[#71717a] px-4 text-center">
             <span>{error}</span>

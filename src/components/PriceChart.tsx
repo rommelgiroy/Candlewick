@@ -3466,7 +3466,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 min-h-[260px] w-full bg-white dark:bg-[#121212] select-none overflow-hidden touch-none"
+      className={`relative flex-1 h-full w-full ${compact ? 'min-h-0' : 'min-h-[260px]'} bg-white dark:bg-[#121212] select-none overflow-hidden touch-none`}
     >
       {/* Top-Left Minimal Legend (Vela-style symbol badge + inline OHLC + collapsible chips) */}
       {activeBar && (
