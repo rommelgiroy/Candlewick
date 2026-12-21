@@ -29,9 +29,11 @@ import type {
   OHLCVBar,
   PlotSeries,
   PlotShapeDef,
+  ReplayTradeContext,
   Timeframe,
   TradeRecord,
 } from '../types/trading';
+import { formatAssetPrice, getDisplaySymbol } from '../utils/marketSpecs';
 import { DEFAULT_CHART_SETTINGS } from './ChartSettingsModal';
 import {
   DRAWING_COLORS,
@@ -74,6 +76,7 @@ export interface ChartPendingOrderOverlay {
   limitPrice: number;
   sizeUsd: number;
   leverage?: number;
+  ocoGroupId?: string;
 }
 
 interface PositionHitTarget {
@@ -152,6 +155,7 @@ interface PriceChartProps {
   compact?: boolean;
   hideFavoriteBar?: boolean;
   timezone?: string;
+  replayTrade?: ReplayTradeContext | null;
 }
 
 interface CameraState {
@@ -448,6 +452,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   compact = false,
   hideFavoriteBar = false,
   timezone = 'UTC',
+  replayTrade = null,
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -547,6 +552,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     syncCrosshair,
     strategyTitle,
     timezone,
+    replayTrade,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
@@ -592,6 +598,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     syncCrosshair,
     strategyTitle,
     timezone,
+    replayTrade,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
@@ -853,7 +860,71 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     ctx.rect(PAD_LEFT, PAD_TOP, g.plotW, g.priceH);
     ctx.clip();
 
-    // 2. Background regime shading
+    // 2. Market session vertical bands (Asia / London / New York UTC on intraday charts)
+    const activeTf = dataRef.current.timeframe ?? '1d';
+    if (cs.showSessions && isIntradayTimeframe(activeTf) && bArr.length > 0) {
+      const showAsia = cs.sessionAsia !== false;
+      const showLondon = cs.sessionLondon !== false;
+      const showNy = cs.sessionNewYork !== false;
+      const drawSessionBand = (
+        label: string,
+        fill: string,
+        labelCol: string,
+        isMember: (utcHour: number) => boolean
+      ) => {
+        let runStart: number | null = null;
+        for (let i = g.iStart; i <= g.iEnd + 1; i++) {
+          const inSess =
+            i <= g.iEnd &&
+            bArr[i] &&
+            isMember(new Date(bArr[i].time * 1000).getUTCHours());
+          if (inSess && runStart === null) {
+            runStart = i;
+          } else if (!inSess && runStart !== null) {
+            const x1 = g.xAt(runStart) - g.stepX / 2;
+            const x2 = g.xAt(i - 1) + g.stepX / 2;
+            ctx.fillStyle = fill;
+            ctx.fillRect(x1, PAD_TOP, Math.max(1, x2 - x1), g.priceH);
+            if (x2 - x1 >= 34) {
+              ctx.save();
+              ctx.fillStyle = labelCol;
+              ctx.font = '500 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+              ctx.textAlign = 'left';
+              ctx.textBaseline = 'top';
+              ctx.fillText(label, x1 + 4, PAD_TOP + 6);
+              ctx.restore();
+            }
+            runStart = null;
+          }
+        }
+      };
+      if (showAsia) {
+        drawSessionBand(
+          'ASIA',
+          dark ? 'rgba(99, 102, 241, 0.055)' : 'rgba(99, 102, 241, 0.045)',
+          dark ? 'rgba(165, 180, 252, 0.55)' : 'rgba(79, 70, 229, 0.55)',
+          (h) => h >= 0 && h < 9
+        );
+      }
+      if (showLondon) {
+        drawSessionBand(
+          'LDN',
+          dark ? 'rgba(15, 169, 129, 0.055)' : 'rgba(15, 169, 129, 0.045)',
+          dark ? 'rgba(110, 231, 183, 0.55)' : 'rgba(5, 150, 105, 0.55)',
+          (h) => h >= 7 && h < 16
+        );
+      }
+      if (showNy) {
+        drawSessionBand(
+          'NY',
+          dark ? 'rgba(217, 119, 6, 0.055)' : 'rgba(217, 119, 6, 0.045)',
+          dark ? 'rgba(252, 211, 77, 0.55)' : 'rgba(180, 83, 9, 0.55)',
+          (h) => h >= 12 && h < 21
+        );
+      }
+    }
+
+    // 2b. Background regime shading
     if (bgMap.size > 0) {
       for (let i = g.iStart; i <= g.iEnd; i++) {
         const c = bgMap.get(i);
@@ -1817,7 +1888,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
         const distPct = lastBarRef > 0 ? ((px - lastBarRef) / lastBarRef) * 100 : 0;
         const levTag = ord.leverage && ord.leverage > 1 ? ` ${ord.leverage}x` : '';
-        const label = `LIMIT ${ord.side.toUpperCase()}${levTag} ${roundTagPx(px)}  (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`;
+        const ocoTag = ord.ocoGroupId ? ' OCO' : '';
+        const label = `LIMIT ${ord.side.toUpperCase()}${levTag}${ocoTag} ${roundTagPx(px)}  (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`;
         const pill = drawLimitPill(
           label,
           PAD_LEFT + 10,
@@ -1859,6 +1931,69 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(roundTagPx(px), rightEdge + PAD_RIGHT / 2, boxY + boxH / 2 + 0.5);
+      }
+    }
+
+    // 9c. Replay-from-Journal closed trade reference lines
+    const rTrade = dataRef.current.replayTrade;
+    if (rTrade) {
+      const levels: Array<{ px: number; label: string; color: string; dash: number[] }> = [
+        {
+          px: rTrade.entryPrice,
+          label: `ENTRY ${rTrade.side.toUpperCase()} ${formatAssetPrice(rTrade.entryPrice, rTrade.symbol)}`,
+          color: '#2962ff',
+          dash: [4, 3],
+        },
+        {
+          px: rTrade.exitPrice,
+          label: `EXIT (${rTrade.reason}) ${formatAssetPrice(rTrade.exitPrice, rTrade.symbol)}`,
+          color: rTrade.netPnl >= 0 ? '#0fa981' : '#e53945',
+          dash: [2, 2],
+        },
+      ];
+      if (rTrade.stopLoss && rTrade.stopLoss > 0) {
+        levels.push({
+          px: rTrade.stopLoss,
+          label: `ORIG SL ${formatAssetPrice(rTrade.stopLoss, rTrade.symbol)}`,
+          color: '#e53945',
+          dash: [5, 4],
+        });
+      }
+      if (rTrade.takeProfit && rTrade.takeProfit > 0) {
+        levels.push({
+          px: rTrade.takeProfit,
+          label: `ORIG TP ${formatAssetPrice(rTrade.takeProfit, rTrade.symbol)}`,
+          color: '#0fa981',
+          dash: [5, 4],
+        });
+      }
+      for (const lv of levels) {
+        const y = Math.round(g.yAt(lv.px)) + 0.5;
+        if (y < PAD_TOP || y > priceBottom) continue;
+        ctx.save();
+        ctx.setLineDash(lv.dash);
+        ctx.strokeStyle = hexAlpha(lv.color, 0.8);
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = ctx.measureText(lv.label).width;
+        const bx = rightEdge - tw - 16;
+        ctx.fillStyle = dark ? '#18181a' : '#ffffff';
+        ctx.strokeStyle = lv.color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, y - 9, tw + 12, 18, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = lv.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lv.label, bx + 6, y + 0.5);
+        ctx.restore();
       }
     }
 
@@ -2255,19 +2390,24 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Re-render whenever React data props update
   useEffect(() => {
     scheduleRender();
-  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, pendingOrders, activeSettings, alerts, scheduleRender]);
+  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, pendingOrders, activeSettings, alerts, replayTrade, scheduleRender]);
 
-  // Symbol/timeframe camera reset (preserve zoom & position during live ticks and replay!)
+  // Symbol/timeframe/replay camera reset (preserve zoom & position during live ticks and replay steps!)
   const prevKeyRef = useRef(`${symbol}:${timeframe}`);
   const prevLenRef = useRef(bars.length);
+  const prevReplayRef = useRef(isReplayActive);
   useEffect(() => {
     if (bars.length === 0) return;
     const nextKey = `${symbol}:${timeframe}`;
     const lenJump = Math.abs(bars.length - prevLenRef.current);
     const keyChanged = prevKeyRef.current !== nextKey;
+    const replayToggled = prevReplayRef.current !== isReplayActive;
+    const cam = cameraRef.current;
+    const outOfView = isReplayActive && (cam.end < 0 || cam.start >= bars.length - 1);
 
-    if (keyChanged || (!isReplayActive && lenJump > 3)) {
+    if (keyChanged || replayToggled || outOfView || (!isReplayActive && lenJump > 3)) {
       prevKeyRef.current = nextKey;
+      prevReplayRef.current = isReplayActive;
       stopInertia();
       const visible = Math.min(bars.length, 130);
       cameraRef.current.end = bars.length - 1 + DEFAULT_RIGHT_OFFSET;
@@ -2280,7 +2420,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       scheduleRender();
     } else if (bars.length !== prevLenRef.current) {
       const delta = bars.length - prevLenRef.current;
-      const cam = cameraRef.current;
       if (isReplayActive || cam.end >= prevLenRef.current - 3) {
         cam.start += delta;
         cam.end += delta;
@@ -2288,6 +2427,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       setLegendIdx(bars.length - 1);
       scheduleRender();
     }
+    prevReplayRef.current = isReplayActive;
     prevLenRef.current = bars.length;
   }, [bars.length, symbol, timeframe, isReplayActive, scheduleRender, stopInertia]);
 
@@ -3481,7 +3621,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                 {symBadge.label}
               </span>
               <span className="font-semibold text-[#111113] dark:text-[#f0f0f2] tracking-tight">
-                {symbol}
+                {getDisplaySymbol(symbol)}
               </span>
               {exchangeLabel && (
                 <>

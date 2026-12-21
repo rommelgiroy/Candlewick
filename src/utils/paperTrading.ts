@@ -9,6 +9,7 @@ import type {
   LiveTickerSnapshot,
   TrailingStopConfig,
 } from '../types/trading';
+import { formatAssetPrice, getDisplaySymbol } from './marketSpecs';
 
 const LIVE_PAPER_STORAGE_KEY = 'pinebench.live_paper.v1';
 const PAPER_SOUND_STORAGE_KEY = 'pinebench.paper_sound.v1';
@@ -345,8 +346,9 @@ export function saveLivePaperAccount(account: LivePaperAccount): void {
   }
 }
 
-export function formatPaperPrice(val: number): string {
+export function formatPaperPrice(val: number, symbol?: string): string {
   if (!Number.isFinite(val)) return '—';
+  if (symbol) return formatAssetPrice(val, symbol);
   const a = Math.abs(val);
   if (a >= 1000) {
     return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -966,6 +968,7 @@ export function placePaperLimitOrder(
     stopLoss?: number;
     takeProfit?: number;
     setupTags?: string[];
+    ocoGroupId?: string;
     note?: string;
     now?: number;
   }
@@ -980,6 +983,7 @@ export function placePaperLimitOrder(
     stopLoss,
     takeProfit,
     setupTags = [],
+    ocoGroupId,
     note = '',
     now = Date.now(),
   } = params;
@@ -1006,6 +1010,7 @@ export function placePaperLimitOrder(
     stopLoss,
     takeProfit,
     setupTags: [...setupTags],
+    ...(ocoGroupId ? { ocoGroupId } : {}),
     createdAt: now,
     note,
   };
@@ -1016,6 +1021,67 @@ export function placePaperLimitOrder(
       pendingOrders: [order, ...account.pendingOrders],
     },
     order,
+  };
+}
+
+export function placePaperOcoPair(
+  account: LivePaperAccount,
+  params: {
+    symbol: string;
+    exchange: CcxtExchangeId;
+    side: LivePaperSide;
+    primaryLimitPrice: number;
+    secondaryLimitPrice: number;
+    sizeUsd: number;
+    leverage?: number;
+    stopLoss?: number;
+    takeProfit?: number;
+    note?: string;
+    now?: number;
+  }
+): { account: LivePaperAccount; orders?: [LivePaperOrder, LivePaperOrder]; error?: string } {
+  const { primaryLimitPrice, secondaryLimitPrice, now = Date.now(), ...rest } = params;
+  if (!Number.isFinite(primaryLimitPrice) || primaryLimitPrice <= 0) {
+    return { account, error: 'Enter a valid primary limit price.' };
+  }
+  if (!Number.isFinite(secondaryLimitPrice) || secondaryLimitPrice <= 0) {
+    return { account, error: 'Enter a valid OCO secondary price.' };
+  }
+  if (Math.abs(primaryLimitPrice - secondaryLimitPrice) < 1e-9) {
+    return { account, error: 'OCO prices must be distinct.' };
+  }
+  const ocoGroupId = `oco-${account.nextId}-${now}`;
+  const first = placePaperLimitOrder(account, {
+    ...rest,
+    limitPrice: primaryLimitPrice,
+    ocoGroupId,
+    now,
+  });
+  if (first.error || !first.order) {
+    return { account, error: first.error ?? 'Unable to place primary OCO leg.' };
+  }
+  const secondOrder: LivePaperOrder = {
+    id: first.account.nextId,
+    symbol: rest.symbol,
+    exchange: rest.exchange,
+    side: rest.side,
+    limitPrice: secondaryLimitPrice,
+    sizeUsd: rest.sizeUsd,
+    leverage: normalizeLeverage(rest.leverage ?? 1),
+    stopLoss: rest.stopLoss,
+    takeProfit: rest.takeProfit,
+    setupTags: [],
+    ocoGroupId,
+    createdAt: now,
+    note: rest.note ?? '',
+  };
+  return {
+    account: {
+      ...first.account,
+      nextId: first.account.nextId + 1,
+      pendingOrders: [secondOrder, ...first.account.pendingOrders],
+    },
+    orders: [first.order, secondOrder],
   };
 }
 
@@ -1060,10 +1126,16 @@ export function evaluatePaperTriggers(
   const events: string[] = [];
   const triggeredReasons: TriggerSoundReason[] = [];
 
-  // 1. Check pending limit orders
+  // 1. Check pending limit orders (with automatic OCO sibling cancellation)
   if (working.pendingOrders.length > 0) {
     const remaining: LivePaperOrder[] = [];
+    const filledOcoGroups = new Set<string>();
     for (const ord of working.pendingOrders) {
+      if (ord.ocoGroupId && filledOcoGroups.has(ord.ocoGroupId)) {
+        changed = true;
+        events.push(`OCO cancelled: ${getDisplaySymbol(ord.symbol)} @ ${formatPaperPrice(ord.limitPrice, ord.symbol)}`);
+        continue;
+      }
       const key = `${ord.exchange}:${ord.symbol}`;
       const tick = normalizePriceTick(livePrices[key]);
       if (!tick) {
@@ -1100,6 +1172,9 @@ export function evaluatePaperTriggers(
       }
 
       changed = true;
+      if (ord.ocoGroupId) {
+        filledOcoGroups.add(ord.ocoGroupId);
+      }
       const existing = working.positions.find(
         (p) => p.symbol === ord.symbol && p.exchange === ord.exchange
       );
@@ -1169,11 +1244,24 @@ export function evaluatePaperTriggers(
         };
       }
       events.push(
-        `Limit ${ord.side.toUpperCase()} filled: ${ord.symbol} @ ${formatPaperPrice(fillPrice)}`
+        `Limit ${ord.side.toUpperCase()} filled: ${getDisplaySymbol(ord.symbol)} @ ${formatPaperPrice(fillPrice, ord.symbol)}${ord.ocoGroupId ? ' (OCO)' : ''}`
       );
     }
-    if (remaining.length !== working.pendingOrders.length) {
-      working = { ...working, pendingOrders: remaining };
+    // Remove any surviving siblings that appeared before their filled partner
+    const finalRemaining =
+      filledOcoGroups.size > 0
+        ? remaining.filter((o) => {
+            if (o.ocoGroupId && filledOcoGroups.has(o.ocoGroupId)) {
+              events.push(
+                `OCO cancelled: ${getDisplaySymbol(o.symbol)} @ ${formatPaperPrice(o.limitPrice, o.symbol)}`
+              );
+              return false;
+            }
+            return true;
+          })
+        : remaining;
+    if (finalRemaining.length !== working.pendingOrders.length) {
+      working = { ...working, pendingOrders: finalRemaining };
     }
   }
 

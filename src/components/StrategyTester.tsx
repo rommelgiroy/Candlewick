@@ -10,6 +10,7 @@ import type {
 } from '../types/trading';
 import { runParameterSweep } from '../engine/pineEngine';
 import { EquityChart } from './EquityChart';
+import { OptimizerAnalytics } from './OptimizerAnalytics';
 import {
   exportTradesCsv,
   formatCurrency,
@@ -41,6 +42,8 @@ interface StrategyTesterProps {
   onResetBacktestRange?: () => void;
   onStartReplayFromRange?: () => void;
   onFetchHistoricalFromDate?: (startDate: string) => void;
+  onOpenDownloadData?: () => void;
+  onExitBacktest?: () => void;
   isCrypto?: boolean;
   isLoadingData?: boolean;
   onSendToPaper?: (preset: { slPct?: number; tpPct?: number; note?: string }) => void;
@@ -88,7 +91,9 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
   onResetBacktestRange,
   onStartReplayFromRange,
   onFetchHistoricalFromDate,
-  isCrypto = false,
+  onOpenDownloadData,
+  onExitBacktest,
+  isCrypto: _isCrypto = false,
   isLoadingData = false,
   onSendToPaper,
 }) => {
@@ -225,7 +230,7 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 onClick={() => setTab(t.id)}
                 className={`px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
                   active
-                    ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                    ? 'border-[#0fa981] text-[#0fa981]'
                     : t.id === 'console' && errCount > 0
                       ? 'border-transparent text-[#e53945] hover:opacity-80'
                       : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-[#e4e4e7]'
@@ -297,6 +302,17 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
             >
               <ArrowUpRight className="w-3 h-3" />
               <span>Paper</span>
+            </button>
+          )}
+          {onExitBacktest && (
+            <button
+              type="button"
+              onClick={onExitBacktest}
+              title="Exit backtesting and return chart to normal"
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-sans font-medium rounded border border-[#e4e4e7] dark:border-[#262629] text-[#71717a] hover:border-[#e53945]/60 hover:text-[#e53945] hover:bg-[#e53945]/10 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+              <span>Exit</span>
             </button>
           )}
         </div>
@@ -372,15 +388,14 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
               ))}
             </div>
 
-            {isCrypto &&
-              onFetchHistoricalFromDate &&
+            {onFetchHistoricalFromDate &&
               backtestStartDate &&
               backtestStartDate < availableStartDate && (
                 <button
                   type="button"
                   disabled={isLoadingData}
                   onClick={() => onFetchHistoricalFromDate(backtestStartDate)}
-                  className="px-2 py-0.5 text-[10px] font-semibold rounded bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#2962ff]/25 disabled:opacity-50 cursor-pointer"
+                  className="px-2 py-0.5 text-[10px] font-semibold rounded bg-[#0fa981]/15 text-[#0fa981] hover:bg-[#0fa981]/25 disabled:opacity-50 cursor-pointer"
                 >
                   {isLoadingData ? 'Loading...' : `Fetch from ${backtestStartDate}`}
                 </button>
@@ -401,6 +416,17 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
 
           <div className="flex items-center gap-2">
             <span className="font-mono tabular-nums text-[#7a7a82]">{bars.length} bars</span>
+            {onOpenDownloadData && (
+              <button
+                type="button"
+                onClick={onOpenDownloadData}
+                title="Download historical data from a start date to present for backtesting or CSV export"
+                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded border border-[#0fa981]/50 bg-[#0fa981]/10 text-[#0fa981] hover:bg-[#0fa981]/20 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>Download Data</span>
+              </button>
+            )}
             {onStartReplayFromRange && (
               <button
                 type="button"
@@ -886,7 +912,7 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                     type="button"
                     onClick={handleRunSweep}
                     disabled={sweepRunning}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-sky-600 hover:bg-sky-500 rounded-md disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#0fa981] hover:bg-[#0d9470] rounded-md disabled:opacity-50 cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" />
                     <span>{sweepRunning ? 'Running...' : 'Run Sweep'}</span>
@@ -977,6 +1003,26 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 )}
               </>
             )}
+
+            <OptimizerAnalytics
+              sweepResults={sweepResults}
+              param1Label={effectiveP1?.varName || 'Param 1'}
+              param2Label={effectiveP2?.varName}
+              trades={result.trades}
+              initialCapital={result.config.initialCapital}
+              onApplyPoint={(row) => {
+                if (!effectiveP1) return;
+                const next: PineInputOverrides = {
+                  ...inputOverrides,
+                  [effectiveP1.varName]: row.param1Value,
+                };
+                if (effectiveP2 && row.param2Value !== undefined) {
+                  next[effectiveP2.varName] = row.param2Value;
+                }
+                onApplySweepParams(next);
+                setTab('overview');
+              }}
+            />
           </div>
         )}
 

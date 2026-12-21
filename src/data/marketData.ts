@@ -6,6 +6,7 @@ import type {
   OHLCVBar,
   Timeframe,
 } from '../types/trading';
+import { downloadTextFile } from '../utils/storage';
 
 export interface CcxtExchangeMeta {
   id: CcxtExchangeId;
@@ -416,3 +417,78 @@ export async function fetchMarketDataset(
 
   return generateReferenceDataset(cleanSymbol, interval, range, exchange);
 }
+
+export interface HistoricalDownloadResult extends MarketDataset {
+  actualInterval: Timeframe;
+  fromDate: string;
+  toDate: string;
+  count: number;
+  truncated: boolean;
+}
+
+export async function fetchHistoricalToPresent(opts: {
+  symbol: string;
+  exchange: CcxtExchangeId;
+  interval: Timeframe;
+  fromDate: string;
+  toDate?: string;
+}): Promise<HistoricalDownloadResult> {
+  const params = new URLSearchParams({
+    symbol: opts.symbol.trim().toUpperCase(),
+    exchange: opts.exchange,
+    interval: opts.interval,
+    from: opts.fromDate.trim(),
+  });
+  if (opts.toDate && opts.toDate.trim()) {
+    params.set('to', opts.toDate.trim());
+  } else {
+    params.set('to', 'present');
+  }
+
+  const res = await fetch(`/api/history/download?${params.toString()}`);
+  const body = (await res.json().catch(() => ({}))) as Partial<HistoricalDownloadResult> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(body.error || `Historical download failed (HTTP ${res.status})`);
+  }
+  if (!Array.isArray(body.bars) || body.bars.length === 0) {
+    throw new Error('No historical bars returned for that range.');
+  }
+  return {
+    symbol: body.symbol || opts.symbol.toUpperCase(),
+    name: body.name || opts.symbol.toUpperCase(),
+    currency: body.currency || 'USD',
+    exchange: body.exchange || opts.exchange,
+    interval: (body.actualInterval || body.interval || opts.interval) as Timeframe,
+    actualInterval: (body.actualInterval || body.interval || opts.interval) as Timeframe,
+    range: 'max',
+    source: (body.source || (isCryptoPair(opts.symbol) ? 'ccxt' : 'yahoo')) as MarketDataset['source'],
+    bars: body.bars,
+    notice: body.notice,
+    fromDate: body.fromDate || body.bars[0].date.slice(0, 10),
+    toDate: body.toDate || body.bars[body.bars.length - 1].date.slice(0, 10),
+    count: body.count ?? body.bars.length,
+    truncated: Boolean(body.truncated),
+  };
+}
+
+export function exportOhlcvCsv(
+  symbol: string,
+  interval: string,
+  bars: OHLCVBar[],
+  fromDate: string,
+  toDate: string
+): void {
+  const safeSym = symbol.replace(/[^A-Za-z0-9_-]/g, '_');
+  const lines = ['timestamp,date,open,high,low,close,volume'];
+  for (const b of bars) {
+    lines.push(`${b.time},"${b.date}",${b.open},${b.high},${b.low},${b.close},${b.volume}`);
+  }
+  downloadTextFile(
+    `${safeSym}_${interval}_${fromDate}_to_${toDate}.csv`,
+    lines.join('\n'),
+    'text/csv;charset=utf-8'
+  );
+}
+

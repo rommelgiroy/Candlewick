@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Search, ShieldCheck, Square, Trash2, X } from 'lucide-react';
-import type { CcxtExchangeId, LivePaperAccount, LivePaperExitReason } from '../types/trading';
+import { Download, Play, Search, ShieldCheck, Square, Trash2, X } from 'lucide-react';
+import type { CcxtExchangeId, LivePaperAccount, LivePaperClosedTrade, LivePaperExitReason } from '../types/trading';
+import { getDisplaySymbol } from '../utils/marketSpecs';
 import {
   calcAccountEquity,
   calcPaperAnalytics,
@@ -32,6 +33,7 @@ interface LivePaperDockProps {
   onUpdatePositionNote: (positionId: number, note: string) => void;
   onUpdateTradeNote: (tradeId: number, note: string) => void;
   onDeleteTrade: (tradeId: number) => void;
+  onReplayTrade?: (trade: LivePaperClosedTrade) => void;
 }
 
 function fmtTime(ts: number): string {
@@ -56,6 +58,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
   onUpdatePositionNote,
   onUpdateTradeNote,
   onDeleteTrade,
+  onReplayTrade,
 }) => {
   const [tab, setTab] = useState<PaperTab>('positions');
   const [searchQuery, setSearchQuery] = useState('');
@@ -272,9 +275,9 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                         <button
                           type="button"
                           onClick={() => onSelectPair(pos.symbol, pos.exchange)}
-                          className="font-bold text-[#121212] dark:text-white hover:text-[#2962ff] cursor-pointer"
+                          className="font-bold text-[#121212] dark:text-white hover:text-[#0fa981] cursor-pointer"
                         >
-                          {pos.symbol}
+                          {getDisplaySymbol(pos.symbol)}
                         </button>
                         <span className="ml-1.5 text-[10px] text-[#7a7a82]">
                           {lev}x · {pos.exchange.toUpperCase()}
@@ -291,19 +294,19 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                         <div>{formatCurrency(pos.sizeUsd)}</div>
                         <div className="text-[10px] text-[#7a7a82]">{formatCurrency(margin)}</div>
                       </td>
-                      <td className="py-1.5 px-2 text-right">{formatPaperPrice(pos.entryPrice)}</td>
-                      <td className="py-1.5 px-2 text-right">{formatPaperPrice(mark)}</td>
+                      <td className="py-1.5 px-2 text-right">{formatPaperPrice(pos.entryPrice, pos.symbol)}</td>
+                      <td className="py-1.5 px-2 text-right">{formatPaperPrice(mark, pos.symbol)}</td>
                       <td className="py-1.5 px-2 text-right text-[#e53945]">
-                        {pos.liquidationPrice ? formatPaperPrice(pos.liquidationPrice) : '—'}
+                        {pos.liquidationPrice ? formatPaperPrice(pos.liquidationPrice, pos.symbol) : '—'}
                       </td>
                       <td className="py-1.5 px-2 text-right text-[10px] whitespace-nowrap">
                         <span className={isTrailing ? 'text-[#d97706] font-semibold' : 'text-[#e53945]'}>
                           {isTrailing ? 'T ' : ''}
-                          {pos.stopLoss ? formatPaperPrice(pos.stopLoss) : '—'}
+                          {pos.stopLoss ? formatPaperPrice(pos.stopLoss, pos.symbol) : '—'}
                         </span>
                         {' / '}
                         <span className="text-[#0fa981]">
-                          {pos.takeProfit ? formatPaperPrice(pos.takeProfit) : '—'}
+                          {pos.takeProfit ? formatPaperPrice(pos.takeProfit, pos.symbol) : '—'}
                         </span>
                       </td>
                       <td
@@ -389,10 +392,10 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                           onClick={() => onSelectPair(ord.symbol, ord.exchange)}
                           className="font-bold text-[#121212] dark:text-white hover:text-[#2962ff] cursor-pointer"
                         >
-                          {ord.symbol}
+                          {getDisplaySymbol(ord.symbol)}
                         </button>
                         <span className="ml-1.5 text-[10px] text-[#7a7a82]">
-                          {ord.leverage ?? 1}x
+                          {ord.leverage ?? 1}x{ord.ocoGroupId ? ' · OCO' : ''}
                         </span>
                       </td>
                       <td
@@ -403,19 +406,19 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                         {ord.side}
                       </td>
                       <td className="py-1.5 px-2 text-right font-semibold text-[#2962ff] dark:text-[#5b8cff]">
-                        {formatPaperPrice(ord.limitPrice)}
+                        {formatPaperPrice(ord.limitPrice, ord.symbol)}
                       </td>
                       <td className="py-1.5 px-2 text-right text-[#7a7a82]">
-                        {mark > 0 ? formatPaperPrice(mark) : '—'}
+                        {mark > 0 ? formatPaperPrice(mark, ord.symbol) : '—'}
                       </td>
                       <td className="py-1.5 px-2 text-right text-[#7a7a82]">
                         {distPct !== null ? formatPct(distPct, 2, true) : '—'}
                       </td>
                       <td className="py-1.5 px-2 text-right">{formatCurrency(ord.sizeUsd)}</td>
                       <td className="py-1.5 px-2 text-right text-[10px] whitespace-nowrap">
-                        <span className="text-[#e53945]">{ord.stopLoss ? formatPaperPrice(ord.stopLoss) : '—'}</span>
+                        <span className="text-[#e53945]">{ord.stopLoss ? formatPaperPrice(ord.stopLoss, ord.symbol) : '—'}</span>
                         {' / '}
-                        <span className="text-[#0fa981]">{ord.takeProfit ? formatPaperPrice(ord.takeProfit) : '—'}</span>
+                        <span className="text-[#0fa981]">{ord.takeProfit ? formatPaperPrice(ord.takeProfit, ord.symbol) : '—'}</span>
                       </td>
                       <td className="py-1.5 px-2 text-[#7a7a82]">{fmtTime(ord.createdAt)}</td>
                       <td className="py-1.5 px-3 text-right">
@@ -608,9 +611,9 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectPair(t.symbol, t.exchange)}
-                            className="font-bold text-[#121212] dark:text-white hover:text-[#2962ff] cursor-pointer"
+                            className="font-bold text-[#121212] dark:text-white hover:text-[#0fa981] cursor-pointer"
                           >
-                            {t.symbol}
+                            {getDisplaySymbol(t.symbol)}
                           </button>
                           {(t.leverage ?? 1) > 1 && (
                             <span className="ml-1 text-[10px] text-[#7a7a82]">{t.leverage}x</span>
@@ -624,8 +627,8 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                           {t.side}
                         </td>
                         <td className="py-1.5 px-2 text-right whitespace-nowrap">
-                          <div>{formatPaperPrice(t.entryPrice)}</div>
-                          <div className="text-[10px] text-[#7a7a82]">{formatPaperPrice(t.exitPrice)}</div>
+                          <div>{formatPaperPrice(t.entryPrice, t.symbol)}</div>
+                          <div className="text-[10px] text-[#7a7a82]">{formatPaperPrice(t.exitPrice, t.symbol)}</div>
                         </td>
                         <td
                           className={`py-1.5 px-2 text-right ${
@@ -670,15 +673,28 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                             className="w-full min-w-[90px] px-1.5 py-0.5 text-[10px] font-sans bg-transparent border border-transparent hover:border-[#e4e4e7] dark:hover:border-[#262629] focus:border-[#2962ff] rounded focus:outline-none"
                           />
                         </td>
-                        <td className="py-1.5 px-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => onDeleteTrade(t.id)}
-                            title="Remove from history"
-                            className="p-1 text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                        <td className="py-1.5 px-2 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-0.5">
+                            {onReplayTrade && (
+                              <button
+                                type="button"
+                                onClick={() => onReplayTrade(t)}
+                                title="Replay this trade on chart"
+                                aria-label="Replay trade on chart"
+                                className="p-1 text-[#7a7a82] hover:text-[#0fa981] cursor-pointer"
+                              >
+                                <Play className="w-3 h-3" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTrade(t.id)}
+                              title="Remove from history"
+                              className="p-1 text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

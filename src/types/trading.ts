@@ -233,6 +233,10 @@ export interface ChartSettings {
   showTradeMarkers: boolean;
   showCountdown: boolean;
   showOhlcLegend: boolean;
+  showSessions?: boolean;
+  sessionAsia?: boolean;
+  sessionLondon?: boolean;
+  sessionNewYork?: boolean;
 }
 
 export interface HLineDef {
@@ -509,6 +513,7 @@ export interface LivePaperOrder {
   stopLoss?: number;
   takeProfit?: number;
   setupTags?: string[];
+  ocoGroupId?: string;
   createdAt: number;
   note: string;
 }
@@ -598,6 +603,32 @@ export interface GridSyncOptions {
   symbol: boolean;
   interval: boolean;
   chartType: boolean;
+  drawings?: boolean;
+}
+
+export interface GridWorkspaceTemplate {
+  id: string;
+  name: string;
+  mode: GridLayoutMode;
+  splitRatioX: number;
+  splitRatioY: number;
+  sync: GridSyncOptions;
+  panes: ChartPaneConfig[];
+  createdAt: number;
+}
+
+export interface ReplayTradeContext {
+  symbol: string;
+  interval: Timeframe;
+  side: LivePaperSide;
+  entryPrice: number;
+  stopLoss?: number;
+  takeProfit?: number;
+  exitPrice: number;
+  openedAt: number;
+  closedAt: number;
+  reason: LivePaperExitReason;
+  netPnl: number;
 }
 
 export interface ChartPaneConfig {

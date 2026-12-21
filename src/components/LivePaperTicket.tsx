@@ -34,6 +34,7 @@ import {
   getPositionMarginUsed,
 } from '../utils/paperTrading';
 import { formatCurrency, formatPct, formatSignedCurrency } from '../utils/storage';
+import { formatDistanceInUnits, getAssetSpec, roundToAssetTick } from '../utils/marketSpecs';
 
 interface LivePaperTicketProps {
   symbol: string;
@@ -49,6 +50,7 @@ interface LivePaperTicketProps {
     sizeUsd: number;
     leverage: number;
     limitPrice?: number;
+    ocoLimitPrice?: number;
     stopLoss?: number;
     takeProfit?: number;
     setupTags?: string[];
@@ -98,6 +100,8 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
   const [riskPct, setRiskPct] = useState<number>(1);
   const [leverage, setLeverage] = useState<number>(1);
   const [limitPriceInput, setLimitPriceInput] = useState<string>('');
+  const [ocoEnabled, setOcoEnabled] = useState<boolean>(false);
+  const [ocoLimitInput, setOcoLimitInput] = useState<string>('');
   const [slPct, setSlPct] = useState<number>(2);
   const [tpPct, setTpPct] = useState<number>(4);
   const [showSettings, setShowSettings] = useState(false);
@@ -221,16 +225,25 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           : entry * (1 - tpPct / 100)
         : undefined;
 
+    const parsedOco =
+      orderType === 'limit' && ocoEnabled ? Number(ocoLimitInput) : undefined;
+
     onPlaceOrder({
       side,
       orderType,
       sizeUsd: effectiveOrderUsd,
       leverage,
       limitPrice: orderType === 'limit' ? parsedLimit : undefined,
-      stopLoss: stopLoss ? Number(stopLoss.toPrecision(7)) : undefined,
-      takeProfit: takeProfit ? Number(takeProfit.toPrecision(7)) : undefined,
+      ocoLimitPrice:
+        parsedOco && Number.isFinite(parsedOco) && parsedOco > 0 ? parsedOco : undefined,
+      stopLoss: stopLoss ? roundToAssetTick(stopLoss, symbol) : undefined,
+      takeProfit: takeProfit ? roundToAssetTick(takeProfit, symbol) : undefined,
     });
   };
+
+  const assetSpec = useMemo(() => getAssetSpec(symbol, markPrice), [symbol, markPrice]);
+  const slDistLabel = estLongSl ? formatDistanceInUnits(refEntryLong, estLongSl, symbol) : null;
+  const tpDistLabel = estLongTp ? formatDistanceInUnits(refEntryLong, estLongTp, symbol) : null;
 
   const activeExitQuote = activePos ? getExitPrice(activePos.side, ticker, markPrice) : markPrice;
   const activeUnrealized = activePos ? calcUnrealizedPnl(activePos, activeExitQuote) : 0;
@@ -264,7 +277,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             </span>
           </div>
           <div className="text-[10px] font-mono text-[#7a7a82] truncate">
-            {exchange.toUpperCase()} · {symbol}
+            {assetSpec.displaySymbol} · {assetSpec.assetClass === 'Crypto' ? exchange.toUpperCase() : assetSpec.unitValueHint}
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
@@ -487,8 +500,59 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 step="any"
                 value={limitPriceInput}
                 onChange={(e) => setLimitPriceInput(e.target.value)}
-                className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
+                className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#0fa981]"
               />
+              <div className="pt-1 flex items-center justify-between text-[10px]">
+                <label className="inline-flex items-center gap-1.5 text-[#7a7a82] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ocoEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setOcoEnabled(next);
+                      if (next && (!ocoLimitInput || Number(ocoLimitInput) <= 0) && markPrice > 0) {
+                        setOcoLimitInput(String(roundToAssetTick(markPrice * 1.005, symbol)));
+                      }
+                    }}
+                    className="accent-[#0fa981] cursor-pointer"
+                  />
+                  <span>Link OCO Second Price</span>
+                </label>
+                {ocoEnabled && (
+                  <div className="flex items-center gap-1.5 font-mono text-[#7a7a82]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        markPrice > 0 &&
+                        setOcoLimitInput(String(roundToAssetTick(markPrice * 0.99, symbol)))
+                      }
+                      className="hover:text-[#0fa981] cursor-pointer"
+                    >
+                      -1%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        markPrice > 0 &&
+                        setOcoLimitInput(String(roundToAssetTick(markPrice * 1.01, symbol)))
+                      }
+                      className="hover:text-[#0fa981] cursor-pointer"
+                    >
+                      +1%
+                    </button>
+                  </div>
+                )}
+              </div>
+              {ocoEnabled && (
+                <input
+                  type="number"
+                  step="any"
+                  aria-label="OCO secondary limit price"
+                  value={ocoLimitInput}
+                  onChange={(e) => setOcoLimitInput(e.target.value)}
+                  className="w-full px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#0fa981]"
+                />
+              )}
             </div>
           )}
         </div>
@@ -692,7 +756,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               <div className="flex items-center justify-between text-[#e53945]">
                 <span className="font-sans">Liq (L / S)</span>
                 <span>
-                  {formatPaperPrice(estLongLiq)} / {formatPaperPrice(estShortLiq)}
+                  {formatPaperPrice(estLongLiq, symbol)} / {formatPaperPrice(estShortLiq, symbol)}
                 </span>
               </div>
             )}
@@ -700,7 +764,15 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               <div className="flex items-center justify-between">
                 <span className="font-sans">Long SL / TP</span>
                 <span>
-                  {estLongSl ? formatPaperPrice(estLongSl) : 'Off'} / {estLongTp ? formatPaperPrice(estLongTp) : 'Off'}
+                  {estLongSl ? formatPaperPrice(estLongSl, symbol) : 'Off'} / {estLongTp ? formatPaperPrice(estLongTp, symbol) : 'Off'}
+                </span>
+              </div>
+            )}
+            {(slDistLabel || tpDistLabel) && (assetSpec.assetClass === 'Forex' || assetSpec.assetClass === 'Futures') && (
+              <div className="flex items-center justify-between">
+                <span className="font-sans">Distance ({assetSpec.pipLabel}s)</span>
+                <span>
+                  {slDistLabel ?? '—'} / {tpDistLabel ?? '—'}
                 </span>
               </div>
             )}

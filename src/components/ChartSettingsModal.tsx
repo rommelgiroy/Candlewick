@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Moon, RotateCcw, Sun, X } from 'lucide-react';
 import type { ChartSettings } from '../types/trading';
 import { TIMEZONES, getTimezoneOffsetLabel } from '../utils/timezone';
+import { ASSET_FEE_PRESETS } from '../utils/marketSpecs';
 
 const CHART_SETTINGS_KEY = 'pinebench.chart_settings.v1';
 
@@ -14,10 +15,14 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   showTradeMarkers: true,
   showCountdown: true,
   showOhlcLegend: true,
+  showSessions: false,
+  sessionAsia: true,
+  sessionLondon: true,
+  sessionNewYork: true,
 };
 
 const BULL_SWATCHES = ['#0fa981', '#089981', '#26a69a', '#2962ff', '#22c55e'];
-const BEAR_SWATCHES = ['#e53945', '#f23645', '#ef5350', '#ff9800', '#e91e63'];
+const BEAR_SWATCHES = ['#e53945', '#f23645', '#ef5050', '#ff9800', '#e91e63'];
 
 export function loadChartSettings(): ChartSettings {
   try {
@@ -33,6 +38,10 @@ export function loadChartSettings(): ChartSettings {
       showTradeMarkers: p.showTradeMarkers !== false,
       showCountdown: p.showCountdown !== false,
       showOhlcLegend: p.showOhlcLegend !== false,
+      showSessions: Boolean(p.showSessions),
+      sessionAsia: p.sessionAsia !== false,
+      sessionLondon: p.sessionLondon !== false,
+      sessionNewYork: p.sessionNewYork !== false,
     };
   } catch {
     return DEFAULT_CHART_SETTINGS;
@@ -88,6 +97,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
     { key: 'showTradeMarkers', label: 'Strategy Trade Markers', desc: 'Show entry triangles and exit dots on candles' },
     { key: 'showCountdown', label: 'Bar Close Countdown', desc: 'Show live candle countdown timer on price axis' },
     { key: 'showOhlcLegend', label: 'OHLC Legend', desc: 'Display Open, High, Low, Close values at top left' },
+    { key: 'showSessions', label: 'Market Session Bands', desc: 'Shade Asia, London, and New York trading hours on intraday charts' },
   ];
 
   return (
@@ -119,7 +129,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
             onClick={() => setTab('chart')}
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'chart'
-                ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                ? 'border-[#0fa981] text-[#0fa981]'
                 : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
@@ -130,7 +140,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
             onClick={() => setTab('trading')}
             className={`px-3 py-1.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'trading'
-                ? 'border-[#2962ff] text-[#2962ff] dark:text-[#5b8cff]'
+                ? 'border-[#0fa981] text-[#0fa981]'
                 : 'border-transparent text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
             }`}
           >
@@ -153,7 +163,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                     type="button"
                     onClick={() => onChangeTheme('dark')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded cursor-pointer ${
-                      theme === 'dark' ? 'bg-[#2962ff] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
+                      theme === 'dark' ? 'bg-[#0fa981] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                     }`}
                   >
                     <Moon className="w-3 h-3" />
@@ -163,7 +173,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                     type="button"
                     onClick={() => onChangeTheme('light')}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded cursor-pointer ${
-                      theme === 'light' ? 'bg-[#2962ff] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
+                      theme === 'light' ? 'bg-[#0fa981] text-white' : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
                     }`}
                   >
                     <Sun className="w-3 h-3" />
@@ -253,7 +263,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                         aria-checked={active}
                         onClick={() => onChange({ [row.key]: !active })}
                         className={`relative w-8 h-4.5 rounded-full transition-colors shrink-0 cursor-pointer ${
-                          active ? 'bg-[#2962ff]' : 'bg-[#cbd5e1] dark:bg-[#323236]'
+                          active ? 'bg-[#0fa981]' : 'bg-[#cbd5e1] dark:bg-[#323236]'
                         }`}
                       >
                         <span
@@ -265,6 +275,34 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                     </label>
                   );
                 })}
+
+                {settings.showSessions && (
+                  <div className="flex flex-wrap items-center gap-2 pl-2 pt-1">
+                    {(
+                      [
+                        { key: 'sessionAsia', label: 'Asia (00–09 UTC)' },
+                        { key: 'sessionLondon', label: 'London (07–16 UTC)' },
+                        { key: 'sessionNewYork', label: 'New York (12–21 UTC)' },
+                      ] as const
+                    ).map((sess) => {
+                      const on = settings[sess.key] !== false;
+                      return (
+                        <button
+                          key={sess.key}
+                          type="button"
+                          onClick={() => onChange({ [sess.key]: !on })}
+                          className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                            on
+                              ? 'border-[#0fa981]/50 bg-[#0fa981]/12 text-[#0fa981] font-medium'
+                              : 'border-[#e4e4e7] dark:border-[#323236] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
+                          }`}
+                        >
+                          {sess.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Time Zone Selector */}
                 {onChangeTimezone && (
@@ -295,37 +333,61 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
           ) : (
             <div className="space-y-4">
               {typeof paperFeePct === 'number' && onChangePaperFeePct ? (
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
-                      Commission Fee (%)
+                <>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
+                        Commission Fee (%)
+                      </div>
+                      <div className="text-[10px] text-[#7a7a82]">
+                        Applied on each live paper trade entry and exit
+                      </div>
                     </div>
-                    <div className="text-[10px] text-[#7a7a82]">
-                      Applied on each live paper trade entry and exit
+                    <input
+                      type="number"
+                      min={0}
+                      max={2}
+                      step={0.005}
+                      value={paperFeePct}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) {
+                          onChangePaperFeePct(Math.max(0, Math.min(2, Math.round(val * 1000) / 1000)));
+                        }
+                      }}
+                      className="w-24 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#0fa981]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium text-[#7a7a82]">Asset Class Fee Presets</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {ASSET_FEE_PRESETS.map((preset) => {
+                        const active = Math.abs(paperFeePct - preset.feePct) < 0.0001;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => onChangePaperFeePct(preset.feePct)}
+                            className={`px-2 py-1 text-[11px] rounded border transition-colors cursor-pointer ${
+                              active
+                                ? 'border-[#0fa981]/60 bg-[#0fa981]/12 text-[#0fa981] font-medium'
+                                : 'border-[#e4e4e7] dark:border-[#323236] text-[#52525b] dark:text-[#b4b4ba] hover:border-[#0fa981]/40'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={2}
-                    step={0.01}
-                    value={paperFeePct}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val)) {
-                        onChangePaperFeePct(Math.max(0, Math.min(2, Math.round(val * 1000) / 1000)));
-                      }
-                    }}
-                    className="w-24 px-2.5 py-1.5 text-xs font-mono text-right rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff]"
-                  />
-                </div>
+                </>
               ) : (
                 <div className="text-xs text-[#7a7a82]">
                   Paper trading settings are controlled inside the Paper Trade ticket.
                 </div>
               )}
               <div className="text-[11px] text-[#7a7a82] rounded border border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#121212] p-2.5">
-                Tip: Drag Stop Loss and Take Profit lines directly on the chart while a paper position is open. Indicator parameters can be adjusted from the gear icon on any chart indicator chip.
+                Tip: Drag Stop Loss, Take Profit, and pending Limit lines directly on the chart. Press ? anytime to view trading hotkeys.
               </div>
             </div>
           )}
@@ -344,7 +406,7 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded cursor-pointer"
+            className="px-4 py-1.5 text-xs font-medium text-white bg-[#0fa981] hover:bg-[#0d9470] rounded cursor-pointer"
           >
             Done
           </button>

@@ -36,16 +36,20 @@ import {
   Bell,
   Activity,
   TrendingUp,
+  Keyboard,
+  ScanSearch,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
   CRYPTO_WATCHLIST_SYMBOLS,
   fetchCcxtTicker,
   fetchCcxtWatchlistTickers,
+  fetchHistoricalToPresent,
   fetchMarketDataset,
   fetchYahooWatchlistTickers,
   formatBarDate,
   generateReferenceDataset,
+  type HistoricalDownloadResult,
   isCryptoPair,
   NON_CRYPTO_WATCHLIST_SYMBOLS,
   TICKER_PRESETS,
@@ -124,6 +128,10 @@ import { ObjectTreePanel } from './components/ObjectTreePanel';
 import { AlertsPanel, type AlertDraftPrefill } from './components/AlertsPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
 import { TimezoneModal } from './components/TimezoneModal';
+import { HotkeysModal } from './components/HotkeysModal';
+import { HistoricalDataModal } from './components/HistoricalDataModal';
+import { MarketScannerView } from './components/MarketScannerView';
+import { getDisplaySymbol } from './utils/marketSpecs';
 import {
   formatTimezoneClock,
   getTimezoneOffsetLabel,
@@ -148,7 +156,10 @@ import type {
   ChartType,
   GridLayoutMode,
   GridSyncOptions,
+  GridWorkspaceTemplate,
+  LivePaperClosedTrade,
   RenkoBrickMode,
+  ReplayTradeContext,
   RightDrawerTab,
 } from './types/trading';
 import {
@@ -162,6 +173,7 @@ import {
   openPaperMarketOrder,
   partialClosePaperPosition,
   placePaperLimitOrder,
+  placePaperOcoPair,
   playPaperTriggerSound,
   saveLivePaperAccount,
   savePaperSoundEnabled,
@@ -296,6 +308,7 @@ function loadGridState(): SavedGridState {
       symbol: parsed.sync?.symbol !== false,
       interval: Boolean(parsed.sync?.interval),
       chartType: Boolean(parsed.sync?.chartType),
+      drawings: parsed.sync?.drawings !== false,
     };
     const panes = Array.isArray(parsed.panes) && parsed.panes.length >= 4 ? parsed.panes : fallback.panes;
     return { mode, sync, panes };
@@ -450,6 +463,49 @@ export default function App() {
 
   // Multi-pair Backtest Workspace state
   const [showWorkspace, setShowWorkspace] = useState(false);
+
+  // Market Scanner, Hotkeys, Historical Data Download & Journal Trade Replay state
+  const [showScanner, setShowScanner] = useState(false);
+  const [showHotkeys, setShowHotkeys] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [hotkeysEnabled, setHotkeysEnabled] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pinebench.hotkeys_enabled.v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [replayTrade, setReplayTrade] = useState<ReplayTradeContext | null>(null);
+
+  // Resizable Split-Grid Ratios & Saved Templates
+  const [splitRatioX, setSplitRatioX] = useState<number>(() => {
+    try {
+      const n = Number(window.localStorage.getItem('pinebench.grid_split_x.v1'));
+      return Number.isFinite(n) && n >= 0.25 && n <= 0.75 ? n : 0.5;
+    } catch {
+      return 0.5;
+    }
+  });
+  const [splitRatioY, setSplitRatioY] = useState<number>(() => {
+    try {
+      const n = Number(window.localStorage.getItem('pinebench.grid_split_y.v1'));
+      return Number.isFinite(n) && n >= 0.25 && n <= 0.75 ? n : 0.5;
+    } catch {
+      return 0.5;
+    }
+  });
+  const [gridTemplates, setGridTemplates] = useState<GridWorkspaceTemplate[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pinebench.grid_templates.v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const gridContainerRef = useRef<HTMLDivElement>(null);
+  const splitDragRef = useRef<{ axis: 'x' | 'y' | null }>({ axis: null });
 
   // Backtest adjustable date window state (empty = full loaded history)
   const [backtestStartDate, setBacktestStartDate] = useState<string>('');
@@ -1109,6 +1165,7 @@ export default function App() {
       sizeUsd: number;
       leverage?: number;
       limitPrice?: number;
+      ocoLimitPrice?: number;
       stopLoss?: number;
       takeProfit?: number;
       setupTags?: string[];
@@ -1117,6 +1174,35 @@ export default function App() {
       unlockPaperAudio();
       const lev = opts.leverage ?? 1;
       if (opts.orderType === 'limit') {
+        if (opts.ocoLimitPrice && opts.ocoLimitPrice > 0) {
+          const res = placePaperOcoPair(paperAccountRef.current, {
+            symbol: dataset.symbol,
+            exchange,
+            side: opts.side,
+            primaryLimitPrice: opts.limitPrice ?? 0,
+            secondaryLimitPrice: opts.ocoLimitPrice,
+            sizeUsd: opts.sizeUsd,
+            leverage: lev,
+            stopLoss: opts.stopLoss,
+            takeProfit: opts.takeProfit,
+            note: opts.note,
+          });
+          if (res.error) {
+            showToast('error', res.error);
+            return;
+          }
+          paperAccountRef.current = res.account;
+          setPaperAccount(res.account);
+          if (layout === 'dock') {
+            setDockCollapsed(false);
+            setDockTab('paper');
+          }
+          showToast(
+            'success',
+            `OCO ${opts.side.toUpperCase()} pair (${lev}x) placed on ${getDisplaySymbol(dataset.symbol)}`
+          );
+          return;
+        }
         const res = placePaperLimitOrder(paperAccountRef.current, {
           symbol: dataset.symbol,
           exchange,
@@ -1141,7 +1227,7 @@ export default function App() {
         }
         showToast(
           'success',
-          `Limit ${opts.side.toUpperCase()} (${lev}x) placed on ${dataset.symbol} @ ${opts.limitPrice}`
+          `Limit ${opts.side.toUpperCase()} (${lev}x) placed on ${getDisplaySymbol(dataset.symbol)} @ ${opts.limitPrice}`
         );
         return;
       }
@@ -1807,21 +1893,49 @@ export default function App() {
     setEditingIndicatorId((cur) => (cur === id ? null : cur));
   }, []);
 
+  const handleLoadHistoricalDataset = useCallback(
+    (next: HistoricalDownloadResult) => {
+      setReplayPlaying(false);
+      setReplayActive(false);
+      setFocusedTradeId(null);
+      setDataset(next);
+      setSymbolInput(next.symbol);
+      if (isCryptoPair(next.symbol) && next.exchange) {
+        setExchange(next.exchange as CcxtExchangeId);
+      }
+      setIntervalState(next.actualInterval);
+      setUsingCustomSince(true);
+      setBacktestStartDate(next.fromDate);
+      setBacktestEndDate(next.toDate);
+      if (next.bars.length > 0) {
+        lastPriceRef.current = next.bars[next.bars.length - 1].close;
+      }
+      showToast(
+        'success',
+        `Loaded ${next.count.toLocaleString()} bars (${next.fromDate} → ${next.toDate})`
+      );
+    },
+    [showToast]
+  );
+
   const handleFetchHistoricalFromDate = useCallback(
     async (startDateStr: string, startReplayAfter = false) => {
-      if (!startDateStr || !isCryptoPair(dataset.symbol)) return;
-      const sinceMs = Date.parse(`${startDateStr}T00:00:00Z`);
-      if (!Number.isFinite(sinceMs)) return;
+      if (!startDateStr) return;
       setLoadingData(true);
       setReplayPlaying(false);
       try {
-        const next = await fetchMarketDataset(dataset.symbol, dataset.interval, range, exchange, sinceMs);
+        const next = await fetchHistoricalToPresent({
+          symbol: dataset.symbol,
+          exchange,
+          interval: dataset.interval,
+          fromDate: startDateStr,
+        });
         setDataset(next);
         setUsingCustomSince(true);
-        setBacktestStartDate(startDateStr);
+        setBacktestStartDate(next.fromDate);
         if (next.bars.length > 0) {
           const lastIso = next.bars[next.bars.length - 1].date.slice(0, 10);
-          setBacktestEndDate((prev) => (prev && prev < startDateStr ? lastIso : prev));
+          setBacktestEndDate((prev) => (prev && prev < next.fromDate ? lastIso : prev));
           lastPriceRef.current = next.bars[next.bars.length - 1].close;
           if (startReplayAfter) {
             const initIdx = Math.min(Math.max(20, Math.floor(next.bars.length * 0.15)), next.bars.length);
@@ -1830,20 +1944,46 @@ export default function App() {
             setReplayActive(true);
           }
         }
-        showToast('success', `Loaded ${next.bars.length} bars starting from ${startDateStr}`);
-      } catch {
-        showToast('error', `Could not load historical candles from ${startDateStr}`);
+        showToast(
+          'success',
+          `Loaded ${next.count.toLocaleString()} bars (${next.fromDate} → ${next.toDate})`
+        );
+      } catch (err) {
+        showToast(
+          'error',
+          err instanceof Error ? err.message : `Could not load historical candles from ${startDateStr}`
+        );
       } finally {
         setLoadingData(false);
       }
     },
-    [dataset.symbol, dataset.interval, range, exchange, showToast]
+    [dataset.symbol, dataset.interval, exchange, showToast]
+  );
+
+  const handleExitBacktest = useCallback(
+    (collapseDock = false) => {
+      setReplayPlaying(false);
+      setReplayActive(false);
+      setReplayTrade(null);
+      setFocusedTradeId(null);
+      setBacktestStartDate('');
+      setBacktestEndDate('');
+      setActiveQuickRange('ALL');
+      setLiveTickEnabled(true);
+      if (usingCustomSince || isCustomEndActive) {
+        setUsingCustomSince(false);
+        void loadSymbol(dataset.symbol, dataset.interval, range, exchange);
+      }
+      if (collapseDock) {
+        setDockCollapsed(true);
+      }
+    },
+    [usingCustomSince, isCustomEndActive, loadSymbol, dataset.symbol, dataset.interval, range, exchange]
   );
 
   const toggleReplay = useCallback(() => {
     if (replayActive) {
-      setReplayActive(false);
-      setReplayPlaying(false);
+      handleExitBacktest(false);
     } else {
       const startIdx = Math.min(
         Math.max(replayMinIdx, Math.floor(backtestRangeBars.length * 0.55)),
@@ -1856,7 +1996,175 @@ export default function App() {
       setFocusedTradeId(null);
       if (layout === 'editor') setLayout('dock');
     }
-  }, [replayActive, backtestRangeBars.length, replayMinIdx, layout]);
+  }, [replayActive, handleExitBacktest, backtestRangeBars.length, replayMinIdx, layout]);
+
+  const handleReplayJournalTrade = useCallback(
+    async (trade: LivePaperClosedTrade) => {
+      setShowScanner(false);
+      setShowWorkspace(false);
+      const ctx: ReplayTradeContext = {
+        symbol: trade.symbol,
+        interval: dataset.interval,
+        side: trade.side,
+        entryPrice: trade.entryPrice,
+        exitPrice: trade.exitPrice,
+        openedAt: trade.openedAt,
+        closedAt: trade.closedAt,
+        reason: trade.reason,
+        netPnl: trade.netPnl,
+      };
+      setReplayTrade(ctx);
+
+      let workingBars = backtestRangeBars;
+      if (trade.symbol !== dataset.symbol || trade.exchange !== exchange) {
+        setExchange(trade.exchange);
+        setSymbolInput(trade.symbol);
+        void loadSymbol(trade.symbol, interval, range, trade.exchange);
+        try {
+          const ds = await fetchMarketDataset(trade.symbol, interval, range, trade.exchange);
+          if (ds.bars.length > 0) workingBars = ds.bars;
+        } catch {
+          // keep fallback
+        }
+      }
+      if (workingBars.length === 0) return;
+
+      const entrySec = Math.floor(trade.openedAt / 1000);
+      let foundIdx = workingBars.findIndex((b) => b.time >= entrySec);
+      if (foundIdx < 0) {
+        foundIdx = Math.max(replayMinIdx, Math.floor(workingBars.length * 0.7));
+      }
+      const startIdx = Math.max(replayMinIdx, Math.min(workingBars.length, foundIdx - 12));
+      setReplayStartIndex(startIdx);
+      setReplayIndex(startIdx);
+      setReplayActive(true);
+      setReplayPlaying(false);
+      if (layout === 'editor') setLayout('dock');
+      showToast('info', `Replaying ${getDisplaySymbol(trade.symbol)} ${trade.side.toUpperCase()} trade`);
+    },
+    [dataset.symbol, dataset.interval, exchange, backtestRangeBars, interval, range, loadSymbol, replayMinIdx, layout, showToast]
+  );
+
+  // Save/load grid templates & persist split ratios
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pinebench.hotkeys_enabled.v1', String(hotkeysEnabled));
+    } catch {
+      // ignore
+    }
+  }, [hotkeysEnabled]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pinebench.grid_split_x.v1', String(splitRatioX));
+      window.localStorage.setItem('pinebench.grid_split_y.v1', String(splitRatioY));
+    } catch {
+      // ignore
+    }
+  }, [splitRatioX, splitRatioY]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pinebench.grid_templates.v1', JSON.stringify(gridTemplates));
+    } catch {
+      // ignore
+    }
+  }, [gridTemplates]);
+
+  const handleSaveGridTemplate = useCallback(
+    (name: string) => {
+      const tpl: GridWorkspaceTemplate = {
+        id: `gtpl-${Date.now()}`,
+        name,
+        mode: gridMode,
+        splitRatioX,
+        splitRatioY,
+        sync: { ...gridSync },
+        panes: gridPanes.map((p) => ({ ...p })),
+        createdAt: Date.now(),
+      };
+      setGridTemplates((prev) => [tpl, ...prev].slice(0, 12));
+      showToast('success', `Saved layout "${name}"`);
+    },
+    [gridMode, splitRatioX, splitRatioY, gridSync, gridPanes, showToast]
+  );
+
+  const handleLoadGridTemplate = useCallback(
+    (tpl: GridWorkspaceTemplate) => {
+      setGridMode(tpl.mode);
+      setSplitRatioX(Math.max(0.25, Math.min(0.75, tpl.splitRatioX || 0.5)));
+      setSplitRatioY(Math.max(0.25, Math.min(0.75, tpl.splitRatioY || 0.5)));
+      setGridSync({ ...tpl.sync });
+      setGridPanes(tpl.panes.map((p) => ({ ...p })));
+      setMaximizedPaneId(null);
+      showToast('info', `Loaded layout "${tpl.name}"`);
+    },
+    [showToast]
+  );
+
+  const handleDeleteGridTemplate = useCallback((id: string) => {
+    setGridTemplates((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  // Global keyboard shortcuts (?, Shift+B/S/F/E/1/2/3)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase() ?? '';
+      const isTyping =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowHotkeys((v) => !v);
+        return;
+      }
+
+      if (!hotkeysEnabled || !e.shiftKey) return;
+      const k = e.key.toUpperCase();
+      if (k === 'B' || k === 'S') {
+        e.preventDefault();
+        const side: LivePaperSide = k === 'B' ? 'long' : 'short';
+        const refPx = getFillPrice(side, activeTicker, lastBarPrice);
+        if (!Number.isFinite(refPx) || refPx <= 0) return;
+        const sizeUsd = Math.max(25, Math.round(paperAccountRef.current.cashBalance * 0.1));
+        handlePlaceLivePaperOrder({ side, orderType: 'market', sizeUsd, leverage: 1 });
+        return;
+      }
+      if (!activePaperPosition) return;
+      if (k === 'F') {
+        e.preventDefault();
+        handleCloseLivePaperPosition(activePaperPosition.id);
+      } else if (k === 'E') {
+        e.preventDefault();
+        handleSetPaperPositionBreakeven(activePaperPosition.id);
+      } else if (e.key === '!' || e.key === '1') {
+        e.preventDefault();
+        handlePartialCloseLivePaperPosition(activePaperPosition.id, 0.25);
+      } else if (e.key === '@' || e.key === '2') {
+        e.preventDefault();
+        handlePartialCloseLivePaperPosition(activePaperPosition.id, 0.5);
+      } else if (e.key === '#' || e.key === '3') {
+        e.preventDefault();
+        handlePartialCloseLivePaperPosition(activePaperPosition.id, 0.75);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    hotkeysEnabled,
+    activeTicker,
+    lastBarPrice,
+    activePaperPosition,
+    handlePlaceLivePaperOrder,
+    handleCloseLivePaperPosition,
+    handleSetPaperPositionBreakeven,
+    handlePartialCloseLivePaperPosition,
+  ]);
 
   const handleStartReplayFromRange = useCallback(() => {
     const startIdx = Math.min(
@@ -2218,6 +2526,7 @@ export default function App() {
         limitPrice: o.limitPrice,
         sizeUsd: o.sizeUsd,
         leverage: o.leverage,
+        ocoGroupId: o.ocoGroupId,
       }))}
       onUpdatePositionSlTp={handleUpdatePaperPositionSlTp}
       onUpdatePendingOrderPrice={handleUpdatePendingLimitPrice}
@@ -2240,6 +2549,7 @@ export default function App() {
       compact={compactMode}
       hideFavoriteBar={hideFavBar || !showFavoriteBar}
       timezone={timezone}
+      replayTrade={replayActive && replayTrade?.symbol === dataset.symbol ? replayTrade : null}
     />
   );
 
@@ -2285,7 +2595,42 @@ export default function App() {
         {gridMode === '1x1' ? (
           renderPrimaryPriceChart(false, false)
         ) : (
-          <div className={`flex-1 min-h-0 min-w-0 overflow-hidden ${gridClassName}`}>
+          <div
+            ref={gridContainerRef}
+            onPointerMove={(e) => {
+              const axis = splitDragRef.current.axis;
+              if (!axis || !gridContainerRef.current) return;
+              const rect = gridContainerRef.current.getBoundingClientRect();
+              if (axis === 'x' && rect.width > 0) {
+                const ratio = (e.clientX - rect.left) / rect.width;
+                setSplitRatioX(Math.max(0.25, Math.min(0.75, ratio)));
+              } else if (axis === 'y' && rect.height > 0) {
+                const ratio = (e.clientY - rect.top) / rect.height;
+                setSplitRatioY(Math.max(0.25, Math.min(0.75, ratio)));
+              }
+            }}
+            onPointerUp={() => {
+              splitDragRef.current.axis = null;
+            }}
+            onPointerLeave={() => {
+              splitDragRef.current.axis = null;
+            }}
+            style={
+              maximizedPaneId
+                ? undefined
+                : gridMode === '1x2'
+                  ? { gridTemplateColumns: `${(splitRatioX * 100).toFixed(2)}% 1fr` }
+                  : gridMode === '2x1'
+                    ? { gridTemplateRows: `${(splitRatioY * 100).toFixed(2)}% 1fr` }
+                    : gridMode === '2x2'
+                      ? {
+                          gridTemplateColumns: `${(splitRatioX * 100).toFixed(2)}% 1fr`,
+                          gridTemplateRows: `${(splitRatioY * 100).toFixed(2)}% 1fr`,
+                        }
+                      : undefined
+            }
+            className={`relative flex-1 min-h-0 min-w-0 overflow-hidden ${gridClassName}`}
+          >
             {/* Primary Pane (Pane 0) */}
             {(!maximizedPaneId || maximizedPaneId === 'pane-0') && (
               <div
@@ -2298,9 +2643,32 @@ export default function App() {
               >
                 <div className="h-7 px-2 border-b border-[#e4e4e7] dark:border-[#242427] bg-[#f8f8fa] dark:bg-[#141416] flex items-center justify-between gap-2 shrink-0 select-none text-[11px]">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className={`font-semibold truncate ${focusedPaneId === 'pane-0' ? 'text-[#0fa981]' : 'text-[#111113] dark:text-[#e4e4e7]'}`}>
-                      {dataset.symbol}
-                    </span>
+                    <select
+                      value={dataset.symbol}
+                      onChange={(e) => {
+                        const sym = e.target.value;
+                        setSymbolInput(sym);
+                        if (gridSync.symbol) {
+                          setGridPanes((prev) => prev.map((p) => ({ ...p, symbol: sym, exchange })));
+                        }
+                        void loadSymbol(sym, interval, range, exchange);
+                      }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      aria-label="Symbol for primary pane"
+                      className={`bg-transparent font-semibold truncate max-w-[110px] focus:outline-none cursor-pointer ${
+                        focusedPaneId === 'pane-0' ? 'text-[#0fa981]' : 'text-[#111113] dark:text-[#e4e4e7]'
+                      }`}
+                    >
+                      {TICKER_PRESETS.map((preset) => (
+                        <option
+                          key={preset.symbol}
+                          value={preset.symbol}
+                          className="bg-white dark:bg-[#1a1a1d] text-[#111113] dark:text-white"
+                        >
+                          {getDisplaySymbol(preset.symbol)}
+                        </option>
+                      ))}
+                    </select>
                     <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
                     <span className="font-mono text-[#52525b] dark:text-[#b4b4ba]">{dataset.interval}</span>
                     <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
@@ -2334,13 +2702,30 @@ export default function App() {
                   isFocused={focusedPaneId === pane.id}
                   isMaximized={maximizedPaneId === pane.id}
                   isDark={theme === 'dark'}
-                  isLiveActive={isLiveActive}
+                  isLiveActive={liveTickEnabled && !replayActive}
                   range={range}
                   syncCrosshair={gridSync.crosshair}
                   chartSettings={chartSettings}
                   activeTool={activeTool}
-                  drawings={drawingsMap[pane.symbol] ?? []}
+                  drawings={gridSync.drawings !== false ? drawingsMap[pane.symbol] ?? [] : []}
                   alerts={alerts}
+                  isReplayActive={replayActive}
+                  replayCutoffTime={
+                    replayActive && visibleBars.length > 0
+                      ? visibleBars[visibleBars.length - 1].time
+                      : null
+                  }
+                  backtestStartDate={backtestStartDate}
+                  backtestEndDate={backtestEndDate}
+                  replayRefTick={
+                    replayActive && visibleBars.length > 0
+                      ? {
+                          symbol: dataset.symbol,
+                          price: visibleBars[visibleBars.length - 1].close,
+                          time: visibleBars[visibleBars.length - 1].time,
+                        }
+                      : null
+                  }
                   onFocus={() => setFocusedPaneId(pane.id)}
                   onToggleMaximize={() =>
                     setMaximizedPaneId((id) => (id === pane.id ? null : pane.id))
@@ -2370,6 +2755,52 @@ export default function App() {
                 />
               );
             })}
+
+            {/* Draggable Split-Grid Resizers (double-click to reset 50/50) */}
+            {!maximizedPaneId && (gridMode === '1x2' || gridMode === '2x2') && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize columns"
+                title="Drag to resize · Double-click to reset 50/50"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  splitDragRef.current.axis = 'x';
+                  (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+                }}
+                onPointerUp={(e) => {
+                  splitDragRef.current.axis = null;
+                  if ((e.currentTarget as HTMLDivElement).hasPointerCapture(e.pointerId)) {
+                    (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onDoubleClick={() => setSplitRatioX(0.5)}
+                style={{ left: `calc(${(splitRatioX * 100).toFixed(2)}% - 3px)` }}
+                className="hidden md:block absolute top-0 bottom-0 w-1.5 z-20 cursor-col-resize hover:bg-[#0fa981]/50 transition-colors"
+              />
+            )}
+            {!maximizedPaneId && (gridMode === '2x1' || gridMode === '2x2') && (
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize rows"
+                title="Drag to resize · Double-click to reset 50/50"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  splitDragRef.current.axis = 'y';
+                  (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+                }}
+                onPointerUp={(e) => {
+                  splitDragRef.current.axis = null;
+                  if ((e.currentTarget as HTMLDivElement).hasPointerCapture(e.pointerId)) {
+                    (e.currentTarget as HTMLDivElement).releasePointerCapture(e.pointerId);
+                  }
+                }}
+                onDoubleClick={() => setSplitRatioY(0.5)}
+                style={{ top: `calc(${(splitRatioY * 100).toFixed(2)}% - 3px)` }}
+                className="absolute left-0 right-0 h-1.5 z-20 cursor-row-resize hover:bg-[#0fa981]/50 transition-colors"
+              />
+            )}
           </div>
         )}
 
@@ -2577,12 +3008,14 @@ export default function App() {
         setBacktestStartDate('');
         setBacktestEndDate('');
         setFocusedTradeId(null);
-        if (usingCustomSince && isCryptoPair(dataset.symbol)) {
+        if (usingCustomSince) {
           void loadSymbol(dataset.symbol, dataset.interval, range, exchange);
         }
       }}
       onStartReplayFromRange={handleStartReplayFromRange}
       onFetchHistoricalFromDate={(dateStr) => void handleFetchHistoricalFromDate(dateStr, false)}
+      onOpenDownloadData={() => setShowHistoryModal(true)}
+      onExitBacktest={() => handleExitBacktest(true)}
       isCrypto={isCryptoPair(dataset.symbol)}
       isLoadingData={loadingData}
       onSendToPaper={(preset) => {
@@ -3296,12 +3729,35 @@ export default function App() {
 
         {/* Right Side of Secondary Toolbar: Grid Picker + Layout Dropdown + Fullscreen + Trade Paper Button */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {/* Market Scanner Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowScanner((v) => !v);
+            }}
+            title="Live market scanner & multi-timeframe matrix"
+            aria-label="Open market scanner"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              showScanner
+                ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                : 'text-[#52525b] dark:text-[#d4d4d8] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226]'
+            }`}
+          >
+            <ScanSearch className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Scanner</span>
+          </button>
+
           {/* Multi-Chart Split Grid Switcher */}
           <GridLayoutPicker
             mode={gridMode}
             sync={gridSync}
+            templates={gridTemplates}
             onChangeMode={handleChangeGridMode}
             onToggleSync={handleToggleGridSync}
+            onSaveTemplate={handleSaveGridTemplate}
+            onLoadTemplate={handleLoadGridTemplate}
+            onDeleteTemplate={handleDeleteGridTemplate}
           />
 
           {/* Layout Switcher Dropdown */}
@@ -3360,6 +3816,16 @@ export default function App() {
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowHotkeys(true)}
+            title="Keyboard shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+            className="hidden sm:flex p-1.5 rounded-lg text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer"
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+          </button>
 
           <button
             type="button"
@@ -3481,7 +3947,44 @@ export default function App() {
           />
         )}
 
-        <div className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${showWorkspace ? 'hidden' : 'flex'}`}>
+        {showScanner && !showWorkspace && (
+          <MarketScannerView
+            exchange={exchange}
+            liveTickers={liveTickers}
+            onOpenSymbol={(sym, tf) => {
+              setShowScanner(false);
+              setSymbolInput(sym);
+              setChartTabs((prev) =>
+                prev.map((t) => (t.id === activeTabId ? { ...t, symbol: sym } : t))
+              );
+              if (gridSync.symbol) {
+                setGridPanes((prev) => prev.map((p) => ({ ...p, symbol: sym, exchange })));
+              }
+              void loadSymbol(sym, tf ?? interval, range, exchange);
+            }}
+            onOpenInPane2={(sym) => {
+              setShowScanner(false);
+              setGridMode((m) => (m === '1x1' ? '1x2' : m));
+              setGridPanes((prev) =>
+                prev.map((p, idx) => (idx === 1 ? { ...p, symbol: sym, exchange } : p))
+              );
+              showToast('info', `Loaded ${getDisplaySymbol(sym)} in Pane 2`);
+            }}
+            onQuickAlert={(sym, price) => {
+              setShowScanner(false);
+              setAlertPrefill({
+                kind: 'price',
+                symbol: sym,
+                targetValue: price,
+              });
+              setShowPaperTicket(false);
+              setRightDrawer('alerts');
+            }}
+            onClose={() => setShowScanner(false)}
+          />
+        )}
+
+        <div className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${showWorkspace || showScanner ? 'hidden' : 'flex'}`}>
           {layout === 'dock' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {/* Full-width Superchart with Left Drawing Rail */}
@@ -3570,7 +4073,16 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDockCollapsed(true)}
+                    onClick={() => {
+                      if (
+                        dockTab === 'tester' &&
+                        (replayActive || focusedTradeId !== null || usingCustomSince || isCustomEndActive)
+                      ) {
+                        handleExitBacktest(true);
+                      } else {
+                        setDockCollapsed(true);
+                      }
+                    }}
                     title="Collapse bottom dock"
                     aria-label="Collapse bottom dock"
                     className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] cursor-pointer"
@@ -3628,6 +4140,7 @@ export default function App() {
                               closedTrades: prev.closedTrades.filter((t) => t.id !== tradeId),
                             }))
                           }
+                          onReplayTrade={(trade) => void handleReplayJournalTrade(trade)}
                         />
                       )}
                 </div>
@@ -4157,6 +4670,27 @@ export default function App() {
             setEditingTreeDrawing(null);
           }}
           onClose={() => setEditingTreeDrawing(null)}
+        />
+      )}
+
+      {/* Keyboard Shortcuts Cheat Sheet Modal */}
+      {showHotkeys && (
+        <HotkeysModal
+          hotkeysEnabled={hotkeysEnabled}
+          onToggleHotkeys={() => setHotkeysEnabled((v) => !v)}
+          onClose={() => setShowHotkeys(false)}
+        />
+      )}
+
+      {/* Historical Data Download Modal (From → Present) */}
+      {showHistoryModal && (
+        <HistoricalDataModal
+          initialSymbol={dataset.symbol}
+          initialInterval={dataset.interval}
+          initialExchange={exchange}
+          initialFromDate={backtestStartDate || undefined}
+          onLoadDataset={handleLoadHistoricalDataset}
+          onClose={() => setShowHistoryModal(false)}
         />
       )}
 
