@@ -401,6 +401,8 @@ async function createApp() {
           last: roundPrice(last),
           bid: typeof t.bid === 'number' && Number.isFinite(t.bid) ? roundPrice(t.bid) : undefined,
           ask: typeof t.ask === 'number' && Number.isFinite(t.ask) ? roundPrice(t.ask) : undefined,
+          high: typeof t.high === 'number' && Number.isFinite(t.high) ? roundPrice(t.high) : undefined,
+          low: typeof t.low === 'number' && Number.isFinite(t.low) ? roundPrice(t.low) : undefined,
           changePct:
             typeof t.percentage === 'number' && Number.isFinite(t.percentage)
               ? Number(t.percentage.toFixed(2))
@@ -582,6 +584,130 @@ async function createApp() {
         error: 'Unable to reach live historical market feed from this environment.',
       });
     }
+  });
+
+  // Batch live quote snapshots for Forex, Futures, and Equities via Yahoo v8 chart meta
+  const yahooBatchCache = new Map<string, CacheEntry<Record<string, TickerPayload>>>();
+  app.get('/api/yahoo/tickers', async (req, res) => {
+    const rawSymbols = String(req.query.symbols ?? '')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter((s) => SYMBOL_REGEX.test(s))
+      .slice(0, 24);
+
+    if (rawSymbols.length === 0) {
+      res.status(400).json({ error: 'Invalid symbols list.' });
+      return;
+    }
+
+    const cacheKey = rawSymbols.join(',');
+    const cached = yahooBatchCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json({ tickers: cached.payload });
+      return;
+    }
+
+    const result: Record<string, TickerPayload> = {};
+    await Promise.all(
+      rawSymbols.map(async (sym) => {
+        const controller = new AbortController();
+        const tid = setTimeout(() => controller.abort(), 4000);
+        try {
+          const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5d&interval=1d&includePrePost=false`;
+          const response = await fetch(url, {
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; PineBench/1.0)',
+              Accept: 'application/json',
+            },
+          });
+          clearTimeout(tid);
+          if (!response.ok) return;
+          const json = (await response.json()) as {
+            chart?: {
+              result?: Array<{
+                meta?: {
+                  symbol?: string;
+                  exchangeName?: string;
+                  regularMarketPrice?: number;
+                  regularMarketDayHigh?: number;
+                  regularMarketDayLow?: number;
+                  regularMarketVolume?: number;
+                  chartPreviousClose?: number;
+                  previousClose?: number;
+                  regularMarketTime?: number;
+                };
+                indicators?: {
+                  quote?: Array<{
+                    close?: Array<number | null>;
+                    high?: Array<number | null>;
+                    low?: Array<number | null>;
+                    volume?: Array<number | null>;
+                  }>;
+                };
+              }>;
+            };
+          };
+          const item = json.chart?.result?.[0];
+          const meta = item?.meta;
+          const closes = (item?.indicators?.quote?.[0]?.close ?? []).filter(
+            (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+          );
+          const last =
+            typeof meta?.regularMarketPrice === 'number' && meta.regularMarketPrice > 0
+              ? meta.regularMarketPrice
+              : closes[closes.length - 1];
+          if (!Number.isFinite(last) || last <= 0) return;
+          const prevClose =
+            closes.length >= 2
+              ? closes[closes.length - 2]
+              : typeof meta?.previousClose === 'number' && meta.previousClose > 0
+                ? meta.previousClose
+                : typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+                  ? meta.chartPreviousClose
+                  : undefined;
+          const changePct =
+            prevClose && prevClose > 0
+              ? Number((((last - prevClose) / prevClose) * 100).toFixed(2))
+              : undefined;
+          const qHighs = (item?.indicators?.quote?.[0]?.high ?? []).filter(
+            (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+          );
+          const qLows = (item?.indicators?.quote?.[0]?.low ?? []).filter(
+            (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0
+          );
+          const high =
+            typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0
+              ? meta.regularMarketDayHigh
+              : qHighs[qHighs.length - 1];
+          const low =
+            typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0
+              ? meta.regularMarketDayLow
+              : qLows[qLows.length - 1];
+          result[sym] = {
+            symbol: sym,
+            exchange: meta?.exchangeName || 'YAHOO',
+            last: roundPrice(last),
+            high: high ? roundPrice(high) : undefined,
+            low: low ? roundPrice(low) : undefined,
+            changePct,
+            quoteVolume:
+              typeof meta?.regularMarketVolume === 'number' && Number.isFinite(meta.regularMarketVolume)
+                ? meta.regularMarketVolume
+                : undefined,
+            timestamp:
+              typeof meta?.regularMarketTime === 'number' ? meta.regularMarketTime * 1000 : Date.now(),
+          };
+        } catch {
+          clearTimeout(tid);
+        }
+      })
+    );
+
+    if (Object.keys(result).length > 0) {
+      setBoundedCache(yahooBatchCache, cacheKey, 20000, result, 30);
+    }
+    res.json({ tickers: result });
   });
 
   const httpServer = http.createServer(app);

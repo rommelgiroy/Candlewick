@@ -61,12 +61,33 @@ export interface ChartPositionOverlay {
   entryPrice: number;
   qty: number;
   sizeUsd: number;
+  leverage?: number;
+  liquidationPrice?: number;
+  isTrailingStop?: boolean;
   stopLoss?: number;
   takeProfit?: number;
 }
 
+export interface ChartPendingOrderOverlay {
+  id: number;
+  side: 'long' | 'short';
+  limitPrice: number;
+  sizeUsd: number;
+  leverage?: number;
+}
+
 interface PositionHitTarget {
-  kind: 'sl' | 'tp' | 'sl-remove' | 'tp-remove' | 'entry-close' | 'spawn-sl' | 'spawn-tp';
+  kind:
+    | 'sl'
+    | 'tp'
+    | 'sl-remove'
+    | 'tp-remove'
+    | 'entry-close'
+    | 'spawn-sl'
+    | 'spawn-tp'
+    | 'limit-order'
+    | 'limit-cancel';
+  orderId?: number;
   x1: number;
   y1: number;
   x2: number;
@@ -108,7 +129,10 @@ interface PriceChartProps {
   onOpenQuickIndicatorSettings?: (id: string) => void;
   onRemoveQuickIndicator?: (id: string) => void;
   positionOverlay?: ChartPositionOverlay | null;
+  pendingOrders?: ChartPendingOrderOverlay[];
   onUpdatePositionSlTp?: (positionId: number, stopLoss?: number, takeProfit?: number) => void;
+  onUpdatePendingOrderPrice?: (orderId: number, limitPrice: number) => void;
+  onCancelPendingOrder?: (orderId: number) => void;
   onClosePosition?: (positionId: number) => void;
   chartSettings?: ChartSettings;
   onOpenChartSettings?: () => void;
@@ -149,6 +173,7 @@ type DragMode =
   | { kind: 'drawing-handle'; id: string; part: DrawingHitPart; orig: ChartDrawing }
   | { kind: 'brush'; points: Array<{ bar: number; price: number }> }
   | { kind: 'position-sl' | 'position-tp'; posId: number; currentPrice: number }
+  | { kind: 'pending-limit'; orderId: number; currentPrice: number }
   | {
       kind: 'osc-resize';
       paneIdx: number;
@@ -400,7 +425,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   onOpenQuickIndicatorSettings,
   onRemoveQuickIndicator,
   positionOverlay = null,
+  pendingOrders = [],
   onUpdatePositionSlTp,
+  onUpdatePendingOrderPrice,
+  onCancelPendingOrder,
   onClosePosition,
   chartSettings,
   onOpenChartSettings,
@@ -479,7 +507,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const legendRafRef = useRef<number | null>(null);
   const posHitTargetsRef = useRef<PositionHitTarget[]>([]);
   const posHoverKindRef = useRef<PositionHitTarget['kind'] | null>(null);
-  const posDragPreviewRef = useRef<{ kind: 'sl' | 'tp'; price: number } | null>(null);
+  const posHoverOrderIdRef = useRef<number | null>(null);
+  const posDragPreviewRef = useRef<{ kind: 'sl' | 'tp' | 'limit'; orderId?: number; price: number } | null>(null);
 
   // Keep latest props in a ref so rAF loop & native wheel listener never capture stale closures
   const dataRef = useRef({
@@ -507,7 +536,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onDeleteDrawing,
     onFinishTool,
     positionOverlay,
+    pendingOrders,
     onUpdatePositionSlTp,
+    onUpdatePendingOrderPrice,
+    onCancelPendingOrder,
     onClosePosition,
     chartSettings: activeSettings,
     alerts,
@@ -549,7 +581,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     onDeleteDrawing,
     onFinishTool,
     positionOverlay,
+    pendingOrders,
     onUpdatePositionSlTp,
+    onUpdatePendingOrderPrice,
+    onCancelPendingOrder,
     onClosePosition,
     chartSettings: activeSettings,
     alerts,
@@ -612,18 +647,34 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
       // Keep open position entry / SL / TP visible in auto-scale when not actively dragging
       const pos = dataRef.current.positionOverlay;
+      const pendOrds = dataRef.current.pendingOrders;
       const isDraggingBracket =
-        dragRef.current.kind === 'position-sl' || dragRef.current.kind === 'position-tp';
-      if (pos && !isDraggingBracket && Number.isFinite(minP) && Number.isFinite(maxP) && maxP > minP) {
+        dragRef.current.kind === 'position-sl' ||
+        dragRef.current.kind === 'position-tp' ||
+        dragRef.current.kind === 'pending-limit';
+      if (!isDraggingBracket && Number.isFinite(minP) && Number.isFinite(maxP) && maxP > minP) {
         const span = maxP - minP;
         const preview = posDragPreviewRef.current;
-        const slVal = preview?.kind === 'sl' ? preview.price : pos.stopLoss;
-        const tpVal = preview?.kind === 'tp' ? preview.price : pos.takeProfit;
-        for (const pVal of [pos.entryPrice, slVal, tpVal]) {
-          if (typeof pVal === 'number' && Number.isFinite(pVal) && pVal > 0) {
-            if (pVal >= minP - span * 2.5 && pVal <= maxP + span * 2.5) {
-              if (pVal < minP) minP = pVal;
-              if (pVal > maxP) maxP = pVal;
+        if (pos) {
+          const slVal = preview?.kind === 'sl' ? preview.price : pos.stopLoss;
+          const tpVal = preview?.kind === 'tp' ? preview.price : pos.takeProfit;
+          for (const pVal of [pos.entryPrice, slVal, tpVal, pos.liquidationPrice]) {
+            if (typeof pVal === 'number' && Number.isFinite(pVal) && pVal > 0) {
+              if (pVal >= minP - span * 2.5 && pVal <= maxP + span * 2.5) {
+                if (pVal < minP) minP = pVal;
+                if (pVal > maxP) maxP = pVal;
+              }
+            }
+          }
+        }
+        if (pendOrds && pendOrds.length > 0) {
+          for (const ord of pendOrds) {
+            const oVal = ord.limitPrice;
+            if (typeof oVal === 'number' && Number.isFinite(oVal) && oVal > 0) {
+              if (oVal >= minP - span * 2.5 && oVal <= maxP + span * 2.5) {
+                if (oVal < minP) minP = oVal;
+                if (oVal > maxP) maxP = oVal;
+              }
             }
           }
         }
@@ -1504,7 +1555,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const y = Math.round(g.yAt(priceVal)) + 0.5;
         if (y < PAD_TOP || y > priceBottom) return;
         const isSl = kind === 'sl';
-        const col = isSl ? '#e53945' : '#0fa981';
+        const isTrailing = isSl && Boolean(posOverlay.isTrailingStop);
+        const col = isTrailing ? '#d97706' : isSl ? '#e53945' : '#0fa981';
         const isHot = hoverKind === kind || hoverKind === (isSl ? 'sl-remove' : 'tp-remove') || draggingKind === kind;
         const pnl = isLong
           ? (priceVal - posOverlay.entryPrice) * posOverlay.qty
@@ -1514,7 +1566,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.save();
         ctx.strokeStyle = col;
         ctx.lineWidth = isHot ? 1.8 : 1.2;
-        ctx.setLineDash(isHot ? [] : [5, 4]);
+        ctx.setLineDash(isHot ? [] : isTrailing ? [3, 3] : [5, 4]);
         ctx.beginPath();
         ctx.moveTo(PAD_LEFT, y);
         ctx.lineTo(rightEdge, y);
@@ -1530,8 +1582,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           y2: y + 7,
         });
 
-        // Tag pill on the chart left-center showing SL/TP + est. P&L + drag hint
-        const tagLabel = `${isSl ? 'SL' : 'TP'} ${roundTagPx(priceVal)}  ${fmtUsd(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+        // Tag pill on the chart left-center showing SL/TSL/TP + est. P&L + drag hint
+        const tagLabel = `${isTrailing ? 'TSL' : isSl ? 'SL' : 'TP'} ${roundTagPx(priceVal)}  ${fmtUsd(pnl)} (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
         const tagBg = isHot ? col : dark ? '#18181a' : '#ffffff';
         const tagFg = isHot ? '#ffffff' : col;
         const tagX = PAD_LEFT + 10;
@@ -1657,6 +1709,156 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             y2: closeBtn.y2,
           });
         }
+      }
+
+      // Draw Isolated Margin Liquidation Price guide line when leverage > 1
+      if (posOverlay.liquidationPrice && posOverlay.liquidationPrice > 0) {
+        const liqY = Math.round(g.yAt(posOverlay.liquidationPrice)) + 0.5;
+        if (liqY >= PAD_TOP && liqY <= priceBottom) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(229, 57, 69, 0.65)';
+          ctx.lineWidth = 1.1;
+          ctx.setLineDash([2, 4]);
+          ctx.beginPath();
+          ctx.moveTo(PAD_LEFT, liqY);
+          ctx.lineTo(rightEdge, liqY);
+          ctx.stroke();
+          ctx.restore();
+
+          drawPillButton(
+            `LIQ ${roundTagPx(posOverlay.liquidationPrice)}`,
+            PAD_LEFT + 10,
+            liqY,
+            dark ? '#18181a' : '#ffffff',
+            '#e53945',
+            'rgba(229, 57, 69, 0.6)',
+            16,
+            6
+          );
+
+          const boxH = 16;
+          const boxY = Math.max(PAD_TOP, Math.min(priceBottom - boxH, liqY - boxH / 2));
+          ctx.fillStyle = 'rgba(229, 57, 69, 0.85)';
+          ctx.fillRect(rightEdge, boxY, PAD_RIGHT, boxH);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(roundTagPx(posOverlay.liquidationPrice), rightEdge + PAD_RIGHT / 2, boxY + boxH / 2 + 0.5);
+        }
+      }
+    }
+
+    // 9b. Draggable Pending Limit Order Lines
+    const pendingList = dataRef.current.pendingOrders;
+    if (pendingList && pendingList.length > 0) {
+      const lastBarRef = bArr[bArr.length - 1]?.close ?? 0;
+      const preview = posDragPreviewRef.current;
+      const hoverKind = posHoverKindRef.current;
+      const hoverOrdId = posHoverOrderIdRef.current;
+      const roundTagPx = (v: number) =>
+        Math.abs(v) >= 1000 ? v.toFixed(2) : Math.abs(v) >= 1 ? v.toFixed(3) : v.toFixed(5);
+      const drawLimitPill = (
+        text: string,
+        x: number,
+        cy: number,
+        bg: string,
+        fg: string,
+        borderCol: string,
+        h = 18,
+        padX = 6
+      ) => {
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        const tw = ctx.measureText(text).width;
+        const bw = tw + padX * 2;
+        const by = cy - h / 2;
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x, by, bw, h, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, x + padX, cy + 0.5);
+        return { x1: x, y1: by, x2: x + bw, y2: by + h };
+      };
+
+      for (const ord of pendingList) {
+        const isDraggingThis = preview?.kind === 'limit' && preview.orderId === ord.id;
+        const px = isDraggingThis ? preview.price : ord.limitPrice;
+        const y = Math.round(g.yAt(px)) + 0.5;
+        if (y < PAD_TOP || y > priceBottom) continue;
+        const isHot =
+          isDraggingThis ||
+          (hoverOrdId === ord.id && (hoverKind === 'limit-order' || hoverKind === 'limit-cancel'));
+        const col = ord.side === 'long' ? '#2962ff' : '#d97706';
+
+        ctx.save();
+        ctx.strokeStyle = col;
+        ctx.lineWidth = isHot ? 1.8 : 1.25;
+        ctx.setLineDash(isHot ? [] : [6, 4]);
+        ctx.beginPath();
+        ctx.moveTo(PAD_LEFT, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.restore();
+
+        posHitTargetsRef.current.push({
+          kind: 'limit-order',
+          orderId: ord.id,
+          x1: PAD_LEFT,
+          y1: y - 7,
+          x2: rightEdge,
+          y2: y + 7,
+        });
+
+        const distPct = lastBarRef > 0 ? ((px - lastBarRef) / lastBarRef) * 100 : 0;
+        const levTag = ord.leverage && ord.leverage > 1 ? ` ${ord.leverage}x` : '';
+        const label = `LIMIT ${ord.side.toUpperCase()}${levTag} ${roundTagPx(px)}  (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`;
+        const pill = drawLimitPill(
+          label,
+          PAD_LEFT + 10,
+          y,
+          isHot ? col : dark ? '#18181a' : '#ffffff',
+          isHot ? '#ffffff' : col,
+          col,
+          18,
+          7
+        );
+
+        if (dataRef.current.onCancelPendingOrder) {
+          const xRect = drawLimitPill(
+            '×',
+            pill.x2 + 2,
+            y,
+            dark ? '#18181a' : '#ffffff',
+            col,
+            col,
+            18,
+            5
+          );
+          posHitTargetsRef.current.unshift({
+            kind: 'limit-cancel',
+            orderId: ord.id,
+            x1: xRect.x1,
+            y1: xRect.y1,
+            x2: xRect.x2,
+            y2: xRect.y2,
+          });
+        }
+
+        const boxH = 17;
+        const boxY = Math.max(PAD_TOP, Math.min(priceBottom - boxH, y - boxH / 2));
+        ctx.fillStyle = col;
+        ctx.fillRect(rightEdge, boxY, PAD_RIGHT, boxH);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(roundTagPx(px), rightEdge + PAD_RIGHT / 2, boxY + boxH / 2 + 0.5);
       }
     }
 
@@ -2053,7 +2255,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Re-render whenever React data props update
   useEffect(() => {
     scheduleRender();
-  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, activeSettings, alerts, scheduleRender]);
+  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, pendingOrders, activeSettings, alerts, scheduleRender]);
 
   // Symbol/timeframe camera reset (preserve zoom & position during live ticks and replay!)
   const prevKeyRef = useRef(`${symbol}:${timeframe}`);
@@ -2408,43 +2610,61 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         scheduleRender();
       }
 
-      // 3a. Interactive Position SL/TP/Entry bracket hit-testing (highest priority on main price pane)
+      // 3a. Interactive Position SL/TP/Entry & Pending Limit Order hit-testing (highest priority on main price pane)
       const posObj = dataRef.current.positionOverlay;
-      if (posObj && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
+      const hasInteractiveOrders =
+        Boolean(posObj) || Boolean(dataRef.current.pendingOrders && dataRef.current.pendingOrders.length > 0);
+      if (hasInteractiveOrders && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH) {
         const hitTarget = posHitTargetsRef.current.find(
           (t) => x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2
         );
         if (hitTarget) {
-          if (hitTarget.kind === 'sl-remove') {
-            dataRef.current.onUpdatePositionSlTp?.(posObj.id, undefined, posObj.takeProfit);
+          if (hitTarget.kind === 'limit-cancel' && typeof hitTarget.orderId === 'number') {
+            dataRef.current.onCancelPendingOrder?.(hitTarget.orderId);
             scheduleRender();
             return;
           }
-          if (hitTarget.kind === 'tp-remove') {
-            dataRef.current.onUpdatePositionSlTp?.(posObj.id, posObj.stopLoss, undefined);
-            scheduleRender();
-            return;
-          }
-          if (hitTarget.kind === 'entry-close') {
-            dataRef.current.onClosePosition?.(posObj.id);
-            scheduleRender();
-            return;
-          }
-          if (hitTarget.kind === 'sl' || hitTarget.kind === 'spawn-sl') {
-            const rawPx = hitTarget.kind === 'spawn-sl' ? g.priceFromY(y) : (posObj.stopLoss ?? g.priceFromY(y));
-            posDragPreviewRef.current = { kind: 'sl', price: rawPx };
-            dragRef.current = { kind: 'position-sl', posId: posObj.id, currentPrice: rawPx };
+          if (hitTarget.kind === 'limit-order' && typeof hitTarget.orderId === 'number') {
+            const ord = dataRef.current.pendingOrders?.find((o) => o.id === hitTarget.orderId);
+            const rawPx = ord ? ord.limitPrice : g.priceFromY(y);
+            posDragPreviewRef.current = { kind: 'limit', orderId: hitTarget.orderId, price: rawPx };
+            dragRef.current = { kind: 'pending-limit', orderId: hitTarget.orderId, currentPrice: rawPx };
             setCursorCss('ns-resize');
             scheduleRender();
             return;
           }
-          if (hitTarget.kind === 'tp' || hitTarget.kind === 'spawn-tp') {
-            const rawPx = hitTarget.kind === 'spawn-tp' ? g.priceFromY(y) : (posObj.takeProfit ?? g.priceFromY(y));
-            posDragPreviewRef.current = { kind: 'tp', price: rawPx };
-            dragRef.current = { kind: 'position-tp', posId: posObj.id, currentPrice: rawPx };
-            setCursorCss('ns-resize');
-            scheduleRender();
-            return;
+          if (posObj) {
+            if (hitTarget.kind === 'sl-remove') {
+              dataRef.current.onUpdatePositionSlTp?.(posObj.id, undefined, posObj.takeProfit);
+              scheduleRender();
+              return;
+            }
+            if (hitTarget.kind === 'tp-remove') {
+              dataRef.current.onUpdatePositionSlTp?.(posObj.id, posObj.stopLoss, undefined);
+              scheduleRender();
+              return;
+            }
+            if (hitTarget.kind === 'entry-close') {
+              dataRef.current.onClosePosition?.(posObj.id);
+              scheduleRender();
+              return;
+            }
+            if (hitTarget.kind === 'sl' || hitTarget.kind === 'spawn-sl') {
+              const rawPx = hitTarget.kind === 'spawn-sl' ? g.priceFromY(y) : (posObj.stopLoss ?? g.priceFromY(y));
+              posDragPreviewRef.current = { kind: 'sl', price: rawPx };
+              dragRef.current = { kind: 'position-sl', posId: posObj.id, currentPrice: rawPx };
+              setCursorCss('ns-resize');
+              scheduleRender();
+              return;
+            }
+            if (hitTarget.kind === 'tp' || hitTarget.kind === 'spawn-tp') {
+              const rawPx = hitTarget.kind === 'spawn-tp' ? g.priceFromY(y) : (posObj.takeProfit ?? g.priceFromY(y));
+              posDragPreviewRef.current = { kind: 'tp', price: rawPx };
+              dragRef.current = { kind: 'position-tp', posId: posObj.id, currentPrice: rawPx };
+              setCursorCss('ns-resize');
+              scheduleRender();
+              return;
+            }
           }
         }
       }
@@ -2854,16 +3074,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
-    if (drag.kind === 'position-sl' || drag.kind === 'position-tp') {
+    if (drag.kind === 'position-sl' || drag.kind === 'position-tp' || drag.kind === 'pending-limit') {
       const rawP = g.priceFromY(Math.max(PAD_TOP, Math.min(PAD_TOP + g.priceH, y)));
       if (Number.isFinite(rawP) && rawP > 0) {
         const decimals = Math.abs(rawP) >= 1000 ? 2 : Math.abs(rawP) >= 1 ? 3 : Math.abs(rawP) >= 0.01 ? 5 : 7;
         const rounded = Number(rawP.toFixed(decimals));
         drag.currentPrice = rounded;
-        posDragPreviewRef.current = {
-          kind: drag.kind === 'position-sl' ? 'sl' : 'tp',
-          price: rounded,
-        };
+        if (drag.kind === 'pending-limit') {
+          posDragPreviewRef.current = { kind: 'limit', orderId: drag.orderId, price: rounded };
+        } else {
+          posDragPreviewRef.current = {
+            kind: drag.kind === 'position-sl' ? 'sl' : 'tp',
+            price: rounded,
+          };
+        }
         setCursorCss('ns-resize');
         scheduleRender();
       }
@@ -2988,21 +3212,30 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       posHoverKindRef.current = null;
       setCursorCss('ew-resize');
     } else if (dataRef.current.activeTool === 'crosshair') {
-      // Check interactive position SL/TP/Entry hover state first
+      // Check interactive position SL/TP/Entry & Pending Limit hover state first
+      const hasInteractiveOrders =
+        Boolean(dataRef.current.positionOverlay) ||
+        Boolean(dataRef.current.pendingOrders && dataRef.current.pendingOrders.length > 0);
       const posHit =
-        dataRef.current.positionOverlay && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH
+        hasInteractiveOrders && x >= PAD_LEFT && x <= rightEdge && y >= PAD_TOP && y <= PAD_TOP + g.priceH
           ? posHitTargetsRef.current.find((t) => x >= t.x1 && x <= t.x2 && y >= t.y1 && y <= t.y2)
           : undefined;
       if (posHit) {
         posHoverKindRef.current = posHit.kind;
+        posHoverOrderIdRef.current = posHit.orderId ?? null;
         hoveredDrawingIdRef.current = null;
         setCursorCss(
-          posHit.kind === 'sl' || posHit.kind === 'tp' || posHit.kind === 'spawn-sl' || posHit.kind === 'spawn-tp'
+          posHit.kind === 'sl' ||
+            posHit.kind === 'tp' ||
+            posHit.kind === 'spawn-sl' ||
+            posHit.kind === 'spawn-tp' ||
+            posHit.kind === 'limit-order'
             ? 'ns-resize'
             : 'pointer'
         );
       } else {
         posHoverKindRef.current = null;
+        posHoverOrderIdRef.current = null;
         if (!dataRef.current.hideDrawings) {
           const hit = hitTestDrawings(
             dataRef.current.drawings.filter((item) => item.visible !== false),
@@ -3075,6 +3308,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           drag.kind === 'position-sl' ? drag.currentPrice : posObj.stopLoss,
           drag.kind === 'position-tp' ? drag.currentPrice : posObj.takeProfit
         );
+      }
+      posDragPreviewRef.current = null;
+    } else if (drag.kind === 'pending-limit') {
+      if (Number.isFinite(drag.currentPrice) && drag.currentPrice > 0) {
+        dataRef.current.onUpdatePendingOrderPrice?.(drag.orderId, drag.currentPrice);
       }
       posDragPreviewRef.current = null;
     } else if (drag.kind === 'osc-resize') {

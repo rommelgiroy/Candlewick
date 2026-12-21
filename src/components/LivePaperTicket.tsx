@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   RotateCcw,
   Settings2,
+  ShieldCheck,
   Square,
   Volume2,
   VolumeX,
@@ -15,14 +18,20 @@ import type {
   LivePaperOrderType,
   LivePaperSide,
   LiveTickerSnapshot,
+  PaperTicketPreset,
 } from '../types/trading';
 import {
   calcAccountEquity,
+  calcBreakevenStop,
+  calcLiquidationPrice,
   calcPaperStats,
+  calcRiskSizedOrderUsd,
+  calcUnrealizedPnl,
   formatPaperPrice,
   getExitPrice,
   getFillPrice,
-  calcUnrealizedPnl,
+  getPositionLeverage,
+  getPositionMarginUsed,
 } from '../utils/paperTrading';
 import { formatCurrency, formatPct, formatSignedCurrency } from '../utils/storage';
 
@@ -38,17 +47,29 @@ interface LivePaperTicketProps {
     side: LivePaperSide;
     orderType: LivePaperOrderType;
     sizeUsd: number;
+    leverage: number;
     limitPrice?: number;
     stopLoss?: number;
     takeProfit?: number;
+    setupTags?: string[];
+    note?: string;
   }) => void;
   onClosePosition: (positionId: number) => void;
+  onPartialClosePosition: (positionId: number, fraction: number) => void;
+  onSetPositionBreakeven: (positionId: number) => void;
+  onSetPositionTrailing: (
+    positionId: number,
+    config: { mode: 'pct' | 'price'; distance: number; active: boolean } | null
+  ) => void;
   onUpdatePositionSlTp: (positionId: number, stopLoss?: number, takeProfit?: number) => void;
   onResetAccount: (startingBalance: number, feePct: number) => void;
+  preset?: PaperTicketPreset | null;
   soundEnabled?: boolean;
   onToggleSound?: () => void;
   onClosePanel: () => void;
 }
+
+type SizeMode = 'pct' | 'usd' | 'risk';
 
 export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
   symbol,
@@ -60,16 +81,22 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
   getPrice,
   onPlaceOrder,
   onClosePosition,
+  onPartialClosePosition,
+  onSetPositionBreakeven,
+  onSetPositionTrailing,
   onUpdatePositionSlTp,
   onResetAccount,
+  preset = null,
   soundEnabled = true,
   onToggleSound,
   onClosePanel,
 }) => {
   const [orderType, setOrderType] = useState<LivePaperOrderType>('market');
-  const [sizeMode, setSizeMode] = useState<'pct' | 'usd'>('pct');
+  const [sizeMode, setSizeMode] = useState<SizeMode>('risk');
   const [sizePct, setSizePct] = useState<number>(25);
   const [sizeUsdInput, setSizeUsdInput] = useState<string>('1000');
+  const [riskPct, setRiskPct] = useState<number>(1);
+  const [leverage, setLeverage] = useState<number>(1);
   const [limitPriceInput, setLimitPriceInput] = useState<string>('');
   const [slPct, setSlPct] = useState<number>(2);
   const [tpPct, setTpPct] = useState<number>(4);
@@ -80,6 +107,9 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
 
   const [editingSl, setEditingSl] = useState<string>('');
   const [editingTp, setEditingTp] = useState<string>('');
+  const [showTrailPanel, setShowTrailPanel] = useState(false);
+  const [trailMode, setTrailMode] = useState<'pct' | 'price'>('pct');
+  const [trailDist, setTrailDist] = useState<string>('1.0');
 
   const markPrice = ticker?.last && ticker.last > 0 ? ticker.last : lastBarPrice;
   const buyQuote = getFillPrice('long', ticker, lastBarPrice);
@@ -88,6 +118,13 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
     ticker?.ask && ticker?.bid && ticker.ask > ticker.bid
       ? ticker.ask - ticker.bid
       : null;
+
+  // Apply preset handoff from Strategy Tester
+  useEffect(() => {
+    if (!preset) return;
+    if (typeof preset.slPct === 'number' && preset.slPct >= 0) setSlPct(preset.slPct);
+    if (typeof preset.tpPct === 'number' && preset.tpPct >= 0) setTpPct(preset.tpPct);
+  }, [preset?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reset limit price input when changing symbol
   useEffect(() => {
@@ -103,8 +140,14 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
     if (activePos) {
       setEditingSl(activePos.stopLoss ? String(activePos.stopLoss) : '');
       setEditingTp(activePos.takeProfit ? String(activePos.takeProfit) : '');
+      if (activePos.trailingStop) {
+        setTrailMode(activePos.trailingStop.mode);
+        setTrailDist(String(activePos.trailingStop.distance));
+      }
+    } else {
+      setShowTrailPanel(false);
     }
-  }, [activePos?.id, activePos?.stopLoss, activePos?.takeProfit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activePos?.id, activePos?.stopLoss, activePos?.takeProfit, activePos?.trailingStop?.active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const acctSummary = useMemo(
     () => calcAccountEquity(account, getPrice),
@@ -112,24 +155,55 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
   );
   const stats = useMemo(() => calcPaperStats(account.closedTrades), [account.closedTrades]);
 
-  const effectiveOrderUsd = useMemo(() => {
-    if (sizeMode === 'pct') {
-      const pct = Math.max(1, Math.min(100, sizePct || 25));
-      return Math.max(0, acctSummary.available * (pct / 100));
-    }
-    const raw = Number(sizeUsdInput);
-    return Number.isFinite(raw) && raw > 0 ? raw : 0;
-  }, [sizeMode, sizePct, sizeUsdInput, acctSummary.available]);
-
   const parsedLimit = Number(limitPriceInput);
   const refEntryLong = orderType === 'limit' && parsedLimit > 0 ? parsedLimit : buyQuote;
   const refEntryShort = orderType === 'limit' && parsedLimit > 0 ? parsedLimit : sellQuote;
+  const maxNotional = acctSummary.available * leverage;
+
+  const estLongSl = refEntryLong > 0 && slPct > 0 ? refEntryLong * (1 - slPct / 100) : undefined;
+  const estLongTp = refEntryLong > 0 && tpPct > 0 ? refEntryLong * (1 + tpPct / 100) : undefined;
+  const estShortSl = refEntryShort > 0 && slPct > 0 ? refEntryShort * (1 + slPct / 100) : undefined;
+  const estLongLiq = calcLiquidationPrice('long', refEntryLong, leverage);
+  const estShortLiq = calcLiquidationPrice('short', refEntryShort, leverage);
+
+  const sizingResult = useMemo(() => {
+    if (sizeMode === 'risk') {
+      const calc = calcRiskSizedOrderUsd(
+        acctSummary.equity,
+        riskPct,
+        refEntryLong,
+        estLongSl,
+        maxNotional
+      );
+      return {
+        notionalUsd: calc.notionalUsd,
+        riskUsd: calc.riskUsd,
+        clampedByMargin:
+          refEntryLong > 0 &&
+          estLongSl &&
+          calc.riskUsd / (Math.abs(refEntryLong - estLongSl) / refEntryLong) > maxNotional + 0.01,
+      };
+    }
+    if (sizeMode === 'pct') {
+      const pct = Math.max(1, Math.min(100, sizePct || 25));
+      const notional = Math.max(0, maxNotional * (pct / 100));
+      const riskUsd = slPct > 0 ? notional * (slPct / 100) : 0;
+      return { notionalUsd: notional, riskUsd, clampedByMargin: false };
+    }
+    const raw = Number(sizeUsdInput);
+    const notional = Number.isFinite(raw) && raw > 0 ? raw : 0;
+    const riskUsd = slPct > 0 ? notional * (slPct / 100) : 0;
+    return { notionalUsd: notional, riskUsd, clampedByMargin: notional > maxNotional + 0.01 };
+  }, [sizeMode, sizePct, sizeUsdInput, riskPct, acctSummary.equity, maxNotional, refEntryLong, estLongSl, slPct]);
+
+  const effectiveOrderUsd = sizingResult.notionalUsd;
+  const estMarginReq = effectiveOrderUsd / leverage;
   const estQty = refEntryLong > 0 ? effectiveOrderUsd / refEntryLong : 0;
   const estFee = effectiveOrderUsd * (Math.max(0, account.feePct) / 100);
   const rrRatio = slPct > 0 && tpPct > 0 ? tpPct / slPct : null;
 
-  const estLongSl = refEntryLong > 0 && slPct > 0 ? refEntryLong * (1 - slPct / 100) : undefined;
-  const estLongTp = refEntryLong > 0 && tpPct > 0 ? refEntryLong * (1 + tpPct / 100) : undefined;
+  const slPastLongLiq = Boolean(estLongLiq && estLongSl && estLongSl <= estLongLiq);
+  const slPastShortLiq = Boolean(estShortLiq && estShortSl && estShortSl >= estShortLiq);
 
   const submitSide = (side: LivePaperSide) => {
     const entry = side === 'long' ? refEntryLong : refEntryShort;
@@ -151,6 +225,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
       side,
       orderType,
       sizeUsd: effectiveOrderUsd,
+      leverage,
       limitPrice: orderType === 'limit' ? parsedLimit : undefined,
       stopLoss: stopLoss ? Number(stopLoss.toPrecision(7)) : undefined,
       takeProfit: takeProfit ? Number(takeProfit.toPrecision(7)) : undefined,
@@ -159,15 +234,19 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
 
   const activeExitQuote = activePos ? getExitPrice(activePos.side, ticker, markPrice) : markPrice;
   const activeUnrealized = activePos ? calcUnrealizedPnl(activePos, activeExitQuote) : 0;
-  const activeUnrealizedPct =
-    activePos && activePos.sizeUsd > 0 ? (activeUnrealized / activePos.sizeUsd) * 100 : 0;
+  const activeMargin = activePos ? getPositionMarginUsed(activePos) : 0;
+  const activeLev = activePos ? getPositionLeverage(activePos) : 1;
+  const activeUnrealizedPct = activeMargin > 0 ? (activeUnrealized / activeMargin) * 100 : 0;
+  const activeBeStop = activePos
+    ? calcBreakevenStop(activePos.side, activePos.entryPrice, account.feePct)
+    : null;
   const totalReturnPct =
     account.startingBalance > 0
       ? ((acctSummary.equity - account.startingBalance) / account.startingBalance) * 100
       : 0;
 
   return (
-    <aside className="w-[272px] shrink-0 h-full border-l border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] flex flex-col overflow-hidden select-none">
+    <aside className="w-[288px] shrink-0 h-full border-l border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] flex flex-col overflow-hidden select-none">
       {/* Header */}
       <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#18181a] flex items-center justify-between gap-2 shrink-0">
         <div className="min-w-0">
@@ -175,9 +254,10 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             <span className="text-xs font-bold text-[#121212] dark:text-white">
               Paper Trade
             </span>
+            <span className="text-[10px] text-[#7a7a82]" aria-hidden="true">·</span>
             <span
               className={`text-[10px] font-medium ${
-                isLiveFeed ? 'text-[#0fa981]' : 'text-[#ff9800]'
+                isLiveFeed ? 'text-[#0fa981]' : 'text-[#d97706]'
               }`}
             >
               {isLiveFeed ? 'Live' : 'Ref'}
@@ -338,9 +418,9 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           </div>
 
           {spread !== null && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[#7a7a82]">
               <span>Bid {formatPaperPrice(ticker?.bid ?? sellQuote)}</span>
-              <span>Spread {formatPaperPrice(spread)}</span>
+              <span>Sprd {formatPaperPrice(spread)}</span>
               <span>Ask {formatPaperPrice(ticker?.ask ?? buyQuote)}</span>
             </div>
           )}
@@ -372,7 +452,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10px] text-[#7a7a82]">
                 <span>Limit Price</span>
-                <div className="flex items-center gap-1 font-mono">
+                <div className="flex items-center gap-1.5 font-mono">
                   <button
                     type="button"
                     onClick={() =>
@@ -413,37 +493,117 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           )}
         </div>
 
-        {/* Order Size & Risk Controls */}
+        {/* Leverage, Order Size & Risk Controls */}
         <div className="p-3 space-y-2.5 text-[11px]">
-          <div className="flex items-center justify-between">
-            <span className="text-[#7a7a82]">Order Size</span>
-            <div className="inline-flex items-center p-0.5 rounded bg-[#f4f4f6] dark:bg-[#18181a] text-[10px]">
-              <button
-                type="button"
-                onClick={() => setSizeMode('pct')}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                  sizeMode === 'pct'
-                    ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
-                    : 'text-[#7a7a82]'
-                }`}
-              >
-                % Bal
-              </button>
-              <button
-                type="button"
-                onClick={() => setSizeMode('usd')}
-                className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                  sizeMode === 'usd'
-                    ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
-                    : 'text-[#7a7a82]'
-                }`}
-              >
-                USD
-              </button>
+          {/* Isolated Leverage slider + input box */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#7a7a82]">Leverage · Isolated</span>
+              <div className="relative w-16 shrink-0">
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  step={1}
+                  aria-label="Leverage multiplier"
+                  value={leverage}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    setLeverage(Math.max(1, Math.min(50, Math.round(val))));
+                  }}
+                  className="w-full pl-2 pr-4 py-0.5 text-right text-[11px] font-mono font-semibold bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff] tabular-nums"
+                />
+                <span className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-[#7a7a82]">
+                  x
+                </span>
+              </div>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={50}
+              step={1}
+              aria-label="Leverage slider"
+              value={leverage}
+              onChange={(e) => setLeverage(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+              className="w-full h-1.5 bg-[#e4e4e7] dark:bg-[#262629] rounded-lg appearance-none cursor-pointer accent-[#2962ff]"
+            />
+            <div className="flex items-center justify-between text-[9px] font-mono text-[#7a7a82] tabular-nums">
+              <span>1x</span>
+              <span>10x</span>
+              <span>25x</span>
+              <span>50x</span>
             </div>
           </div>
 
-          {sizeMode === 'pct' ? (
+          {/* Sizing Mode: Risk % | % Bal | USD */}
+          <div className="flex items-center justify-between">
+            <span className="text-[#7a7a82]">Order Size</span>
+            <div className="inline-flex items-center p-0.5 rounded bg-[#f4f4f6] dark:bg-[#18181a] text-[10px]">
+              {(
+                [
+                  { id: 'risk', label: 'Risk %' },
+                  { id: 'pct', label: '% Bal' },
+                  { id: 'usd', label: 'USD' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSizeMode(m.id)}
+                  className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                    sizeMode === m.id
+                      ? 'bg-white dark:bg-[#262629] text-[#121212] dark:text-white font-semibold'
+                      : 'text-[#7a7a82]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {sizeMode === 'risk' ? (
+            <>
+              <div className="grid grid-cols-4 gap-1">
+                {[0.5, 1, 2, 3].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRiskPct(r)}
+                    className={`py-1 text-[10px] font-mono rounded border cursor-pointer transition-colors ${
+                      riskPct === r
+                        ? 'border-[#2962ff] bg-[#2962ff]/12 text-[#2962ff] dark:text-[#5b8cff] font-semibold'
+                        : 'border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#18181a] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
+                    }`}
+                  >
+                    {r}%
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="number"
+                  min={0.1}
+                  max={25}
+                  step={0.1}
+                  value={riskPct}
+                  onChange={(e) => setRiskPct(Math.max(0.1, Math.min(25, Number(e.target.value) || 1)))}
+                  className="flex-1 min-w-0 px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
+                />
+                <span className="text-[10px] font-mono text-[#7a7a82] shrink-0">
+                  Risk {formatCurrency(sizingResult.riskUsd)}
+                </span>
+              </div>
+              {slPct <= 0 && (
+                <div className="flex items-center gap-1 text-[10px] text-[#d97706]">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>Set Stop Loss % to calculate risk size.</span>
+                </div>
+              )}
+            </>
+          ) : sizeMode === 'pct' ? (
             <>
               <div className="grid grid-cols-4 gap-1">
                 {[10, 25, 50, 100].map((pct) => (
@@ -482,18 +642,14 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             />
           )}
 
-          <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
-            <span>Est. {formatCurrency(effectiveOrderUsd)}</span>
-            <span>Qty {estQty > 0 ? (estQty >= 1 ? estQty.toFixed(3) : estQty.toFixed(5)) : '0'}</span>
-          </div>
-
+          {/* SL / TP % inputs */}
           <div className="grid grid-cols-2 gap-2 pt-0.5">
             <label className="flex flex-col gap-0.5">
               <span className="text-[10px] text-[#7a7a82]">Stop Loss (%)</span>
               <input
                 type="number"
                 min={0}
-                step={0.5}
+                step={0.25}
                 value={slPct}
                 onChange={(e) => setSlPct(Math.max(0, Number(e.target.value) || 0))}
                 className="px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
@@ -504,7 +660,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               <input
                 type="number"
                 min={0}
-                step={0.5}
+                step={0.25}
                 value={tpPct}
                 onChange={(e) => setTpPct(Math.max(0, Number(e.target.value) || 0))}
                 className="px-2 py-1 text-xs font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#2962ff]"
@@ -512,17 +668,51 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
             </label>
           </div>
 
-          <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
-            <span>Fee {formatCurrency(estFee)}</span>
-            {rrRatio !== null && <span>R:R 1:{rrRatio.toFixed(2)}</span>}
+          {/* Pre-trade Risk & Margin Breakdown */}
+          <div className="pt-1 border-t border-[#e4e4e7]/70 dark:border-[#262629] space-y-1 text-[10px] font-mono tabular-nums text-[#7a7a82]">
+            <div className="flex items-center justify-between">
+              <span className="font-sans">Notional</span>
+              <span className="text-[#121212] dark:text-[#e4e4e7]">
+                {formatCurrency(effectiveOrderUsd)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-sans">Margin Req.</span>
+              <span className={sizingResult.clampedByMargin ? 'text-[#d97706]' : ''}>
+                {formatCurrency(estMarginReq)} · Qty {estQty > 0 ? (estQty >= 1 ? estQty.toFixed(3) : estQty.toFixed(5)) : '0'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="font-sans">Est. Fee · R:R</span>
+              <span>
+                {formatCurrency(estFee)} {rrRatio !== null ? `· 1:${rrRatio.toFixed(2)}` : ''}
+              </span>
+            </div>
+            {leverage > 1 && estLongLiq && estShortLiq && (
+              <div className="flex items-center justify-between text-[#e53945]">
+                <span className="font-sans">Liq (L / S)</span>
+                <span>
+                  {formatPaperPrice(estLongLiq)} / {formatPaperPrice(estShortLiq)}
+                </span>
+              </div>
+            )}
+            {(estLongSl || estLongTp) && !activePos && (
+              <div className="flex items-center justify-between">
+                <span className="font-sans">Long SL / TP</span>
+                <span>
+                  {estLongSl ? formatPaperPrice(estLongSl) : 'Off'} / {estLongTp ? formatPaperPrice(estLongTp) : 'Off'}
+                </span>
+              </div>
+            )}
           </div>
 
-          {(estLongSl || estLongTp) && !activePos && (
-            <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
-              <span>Long SL {estLongSl ? formatPaperPrice(estLongSl) : 'Off'}</span>
-              <span>TP {estLongTp ? formatPaperPrice(estLongTp) : 'Off'}</span>
+          {(slPastLongLiq || slPastShortLiq) && (
+            <div className="flex items-start gap-1.5 px-2 py-1.5 rounded border border-[#d97706]/40 bg-[#d97706]/10 text-[10px] text-[#d97706]">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>Stop-loss sits past estimated liquidation price. Tighten SL% or lower leverage.</span>
             </div>
           )}
+
         </div>
 
         {/* Open Position for Active Pair */}
@@ -534,7 +724,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                   activePos.side === 'long' ? 'text-[#0fa981]' : 'text-[#e53945]'
                 }`}
               >
-                Open {activePos.side}
+                {activePos.side} · {activeLev}x
               </span>
               <span
                 className={`font-mono font-bold tabular-nums ${
@@ -550,10 +740,105 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 Entry <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatPaperPrice(activePos.entryPrice)}</strong>
               </span>
               <span className="text-right">
+                Margin <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatCurrency(activeMargin)}</strong>
+              </span>
+              <span>
                 Size <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatCurrency(activePos.sizeUsd)}</strong>
               </span>
+              {activePos.liquidationPrice ? (
+                <span className="text-right text-[#e53945]">
+                  Liq <strong>{formatPaperPrice(activePos.liquidationPrice)}</strong>
+                </span>
+              ) : (
+                <span className="text-right">Spot 1x</span>
+              )}
             </div>
 
+            {/* Quick Risk Actions: BE & Trail */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onSetPositionBreakeven(activePos.id)}
+                title={activeBeStop ? `Move SL to fee-offset breakeven (${formatPaperPrice(activeBeStop)})` : 'Move SL to breakeven'}
+                className="inline-flex items-center justify-center gap-1 py-1 text-[10px] font-semibold rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer"
+              >
+                <ShieldCheck className="w-3 h-3" />
+                <span>Breakeven</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTrailPanel((v) => !v)}
+                className={`inline-flex items-center justify-center gap-1 py-1 text-[10px] font-semibold rounded border cursor-pointer ${
+                  activePos.trailingStop?.active
+                    ? 'border-[#d97706] bg-[#d97706]/12 text-[#d97706]'
+                    : 'border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] hover:border-[#d97706] hover:text-[#d97706]'
+                }`}
+              >
+                <Activity className="w-3 h-3" />
+                <span>{activePos.trailingStop?.active ? 'Trail ON' : 'Trail SL'}</span>
+              </button>
+            </div>
+
+            {showTrailPanel && (
+              <div className="p-2 rounded border border-[#d97706]/40 bg-white dark:bg-[#121212] space-y-1.5 text-[10px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#d97706]">Trailing Stop</span>
+                  <div className="inline-flex rounded bg-[#f4f4f6] dark:bg-[#18181a] p-0.5">
+                    {(['pct', 'price'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTrailMode(m)}
+                        className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                          trailMode === m ? 'bg-white dark:bg-[#262629] font-semibold' : 'text-[#7a7a82]'
+                        }`}
+                      >
+                        {m === 'pct' ? '%' : '$'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={0.01}
+                    step="any"
+                    value={trailDist}
+                    onChange={(e) => setTrailDist(e.target.value)}
+                    placeholder={trailMode === 'pct' ? '1.0' : '250'}
+                    className="flex-1 min-w-0 px-1.5 py-0.5 font-mono bg-[#f4f4f6] dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded focus:outline-none focus:border-[#d97706]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(trailDist);
+                      if (Number.isFinite(val) && val > 0) {
+                        onSetPositionTrailing(activePos.id, { mode: trailMode, distance: val, active: true });
+                      }
+                    }}
+                    className="px-2 py-0.5 font-semibold text-white bg-[#d97706] rounded cursor-pointer"
+                  >
+                    Apply
+                  </button>
+                  {activePos.trailingStop?.active && (
+                    <button
+                      type="button"
+                      onClick={() => onSetPositionTrailing(activePos.id, null)}
+                      className="px-1.5 py-0.5 text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
+                    >
+                      Off
+                    </button>
+                  )}
+                </div>
+                {activePos.trailingStop?.active && (
+                  <div className="font-mono text-[#7a7a82]">
+                    Peak {formatPaperPrice(activePos.trailingStop.watermark)} · SL {activePos.stopLoss ? formatPaperPrice(activePos.stopLoss) : '—'}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SL / TP Direct Price Inputs */}
             <div className="grid grid-cols-2 gap-1.5 text-[10px]">
               <label className="flex flex-col gap-0.5">
                 <span className="text-[#e53945]">SL Price</span>
@@ -605,13 +890,30 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               </label>
             </div>
 
+            {/* Partial Scale-out Buttons */}
+            <div className="space-y-1">
+              <div className="text-[10px] text-[#7a7a82]">Scale Out (Partial TP)</div>
+              <div className="grid grid-cols-3 gap-1">
+                {[0.25, 0.5, 0.75].map((frac) => (
+                  <button
+                    key={frac}
+                    type="button"
+                    onClick={() => onPartialClosePosition(activePos.id, frac)}
+                    className="py-1 text-[10px] font-mono font-medium rounded border border-[#0fa981]/50 bg-white dark:bg-[#121212] text-[#0fa981] hover:bg-[#0fa981]/10 cursor-pointer"
+                  >
+                    -{Math.round(frac * 100)}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => onClosePosition(activePos.id)}
               className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#121212] dark:text-white hover:border-[#e53945] hover:text-[#e53945] transition-colors cursor-pointer"
             >
               <Square className="w-3 h-3" />
-              <span>Close {symbol}</span>
+              <span>Close 100% {symbol}</span>
             </button>
           </div>
         )}
@@ -630,6 +932,10 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           <div className="flex justify-between">
             <span className="text-[#7a7a82] font-sans">Balance</span>
             <span>{formatCurrency(account.cashBalance)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#7a7a82] font-sans">Margin Used</span>
+            <span>{formatCurrency(acctSummary.marginUsed)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#7a7a82] font-sans">Available</span>
@@ -667,6 +973,14 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
               {stats.winRate.toFixed(0)}% ({stats.wins}/{stats.total})
             </span>
           </div>
+          {stats.avgR !== null && (
+            <div className="flex justify-between">
+              <span className="text-[#7a7a82] font-sans">Avg R-Mult</span>
+              <span className={stats.avgR >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
+                {stats.avgR >= 0 ? '+' : ''}{stats.avgR.toFixed(2)}R
+              </span>
+            </div>
+          )}
         </div>
       </div>
     </aside>

@@ -469,6 +469,13 @@ export interface SavedWorkspace {
 export type LivePaperSide = 'long' | 'short';
 export type LivePaperOrderType = 'market' | 'limit';
 
+export interface TrailingStopConfig {
+  mode: 'pct' | 'price';
+  distance: number;
+  active: boolean;
+  watermark: number;
+}
+
 export interface LivePaperPosition {
   id: number;
   symbol: string;
@@ -476,9 +483,16 @@ export interface LivePaperPosition {
   side: LivePaperSide;
   qty: number;
   entryPrice: number;
-  sizeUsd: number;
+  sizeUsd: number; // notional USD exposure
+  leverage?: number; // default 1 (spot)
+  marginUsed?: number; // isolated margin reserved (sizeUsd / leverage)
+  liquidationPrice?: number;
   stopLoss?: number;
   takeProfit?: number;
+  trailingStop?: TrailingStopConfig;
+  initialRiskUsd?: number; // dollar risk at open for R-multiple tracking
+  initialQty?: number;
+  setupTags?: string[];
   entryFee: number;
   openedAt: number;
   note: string;
@@ -490,12 +504,23 @@ export interface LivePaperOrder {
   exchange: CcxtExchangeId;
   side: LivePaperSide;
   limitPrice: number;
-  sizeUsd: number;
+  sizeUsd: number; // notional USD exposure
+  leverage?: number;
   stopLoss?: number;
   takeProfit?: number;
+  setupTags?: string[];
   createdAt: number;
   note: string;
 }
+
+export type LivePaperExitReason =
+  | 'Manual'
+  | 'SL'
+  | 'TP'
+  | 'Partial TP'
+  | 'Trail'
+  | 'Liq'
+  | 'Reverse';
 
 export interface LivePaperClosedTrade {
   id: number;
@@ -506,10 +531,15 @@ export interface LivePaperClosedTrade {
   entryPrice: number;
   exitPrice: number;
   sizeUsd: number;
+  leverage?: number;
+  isPartial?: boolean;
+  parentPositionId?: number;
+  rMultiple?: number;
+  setupTags?: string[];
   commission: number;
   netPnl: number;
   returnPct: number;
-  reason: 'Manual' | 'SL' | 'TP' | 'Reverse';
+  reason: LivePaperExitReason;
   openedAt: number;
   closedAt: number;
   note: string;
@@ -523,6 +553,31 @@ export interface LivePaperAccount {
   positions: LivePaperPosition[];
   pendingOrders: LivePaperOrder[];
   closedTrades: LivePaperClosedTrade[];
+}
+
+export interface PaperTicketPreset {
+  side?: LivePaperSide;
+  slPct?: number;
+  tpPct?: number;
+  note?: string;
+  seq: number;
+}
+
+export interface StrategyBaselineSnapshot {
+  id: string;
+  label: string;
+  symbol: string;
+  interval: Timeframe;
+  savedAt: number;
+  netProfitPct: number;
+  netProfit: number;
+  maxDrawdownPct: number;
+  sharpeRatio: number;
+  profitFactor: number;
+  winRatePct: number;
+  totalTrades: number;
+  expectancy: number;
+  inputOverrides: PineInputOverrides;
 }
 
 export type ChartType =

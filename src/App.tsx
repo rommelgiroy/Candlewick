@@ -43,9 +43,11 @@ import {
   fetchCcxtTicker,
   fetchCcxtWatchlistTickers,
   fetchMarketDataset,
+  fetchYahooWatchlistTickers,
   formatBarDate,
   generateReferenceDataset,
   isCryptoPair,
+  NON_CRYPTO_WATCHLIST_SYMBOLS,
   TICKER_PRESETS,
   TIMEFRAME_OPTIONS,
   timeframeToSeconds,
@@ -74,6 +76,7 @@ import type {
   LivePaperAccount,
   LivePaperOrderType,
   LivePaperSide,
+  PaperTicketPreset,
 } from './types/trading';
 import {
   downloadTextFile,
@@ -157,11 +160,15 @@ import {
   loadLivePaperAccount,
   loadPaperSoundEnabled,
   openPaperMarketOrder,
+  partialClosePaperPosition,
   placePaperLimitOrder,
   playPaperTriggerSound,
   saveLivePaperAccount,
   savePaperSoundEnabled,
+  setPositionBreakeven,
+  setPositionTrailingStop,
   unlockPaperAudio,
+  updatePendingLimitPrice,
   type PaperPriceTick,
 } from './utils/paperTrading';
 
@@ -391,6 +398,7 @@ export default function App() {
 
   // Live Paper Trading state (persisted in localStorage)
   const [showPaperTicket, setShowPaperTicket] = useState<boolean>(false);
+  const [paperTicketPreset, setPaperTicketPreset] = useState<PaperTicketPreset | null>(null);
   const [paperAccount, setPaperAccount] = useState<LivePaperAccount>(() => loadLivePaperAccount());
   const paperAccountRef = useRef(paperAccount);
   paperAccountRef.current = paperAccount;
@@ -802,18 +810,35 @@ export default function App() {
     };
   }, [liveTickEnabled, replayActive, isHistoricalWindow, dataset.source, dataset.symbol, dataset.interval, exchange, range, runPaperTriggerCheck]);
 
-  // Periodic live watchlist batch tickers for crypto pairs
+  // Periodic live watchlist batch tickers for crypto, Forex, Futures, and Equities
   useEffect(() => {
     if (!showWatchlist || !liveTickEnabled) return;
     let cancelled = false;
-    const pollWatchlist = async () => {
+    let tickCount = 0;
+
+    const pollCrypto = async () => {
       const batch = await fetchCcxtWatchlistTickers(exchange, CRYPTO_WATCHLIST_SYMBOLS);
       if (!cancelled && Object.keys(batch).length > 0) {
-        setLiveTickers(batch);
+        setLiveTickers((prev) => ({ ...prev, ...batch }));
       }
     };
-    pollWatchlist();
-    const timer = window.setInterval(pollWatchlist, 12000);
+
+    const pollYahoo = async () => {
+      const batch = await fetchYahooWatchlistTickers(NON_CRYPTO_WATCHLIST_SYMBOLS);
+      if (!cancelled && Object.keys(batch).length > 0) {
+        setLiveTickers((prev) => ({ ...prev, ...batch }));
+      }
+    };
+
+    void pollCrypto();
+    void pollYahoo();
+    const timer = window.setInterval(() => {
+      tickCount += 1;
+      void pollCrypto();
+      if (tickCount % 2 === 0) {
+        void pollYahoo();
+      }
+    }, 12000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
@@ -822,25 +847,32 @@ export default function App() {
 
   // Background ticker poller for open live paper positions / pending orders on non-active symbols
   useEffect(() => {
-    const tracked = new Map<CcxtExchangeId, Set<string>>();
+    const ccxtTracked = new Map<CcxtExchangeId, Set<string>>();
+    const yahooTracked = new Map<string, Set<CcxtExchangeId>>();
+
+    const trackItem = (sym: string, exId: CcxtExchangeId) => {
+      if (sym === dataset.symbol && exId === exchange) return;
+      if (isCryptoPair(sym)) {
+        if (!ccxtTracked.has(exId)) ccxtTracked.set(exId, new Set());
+        ccxtTracked.get(exId)!.add(sym);
+      } else {
+        if (!yahooTracked.has(sym)) yahooTracked.set(sym, new Set());
+        yahooTracked.get(sym)!.add(exId);
+      }
+    };
+
     for (const p of paperAccount.positions) {
-      if (p.symbol === dataset.symbol && p.exchange === exchange) continue;
-      if (!isCryptoPair(p.symbol)) continue;
-      if (!tracked.has(p.exchange)) tracked.set(p.exchange, new Set());
-      tracked.get(p.exchange)!.add(p.symbol);
+      trackItem(p.symbol, p.exchange);
     }
     for (const o of paperAccount.pendingOrders) {
-      if (o.symbol === dataset.symbol && o.exchange === exchange) continue;
-      if (!isCryptoPair(o.symbol)) continue;
-      if (!tracked.has(o.exchange)) tracked.set(o.exchange, new Set());
-      tracked.get(o.exchange)!.add(o.symbol);
+      trackItem(o.symbol, o.exchange);
     }
-    if (tracked.size === 0) return;
+    if (ccxtTracked.size === 0 && yahooTracked.size === 0) return;
 
     let cancelled = false;
     const pollExtra = async () => {
       const updates: Record<string, PaperPriceTick> = {};
-      for (const [exId, symSet] of tracked.entries()) {
+      for (const [exId, symSet] of ccxtTracked.entries()) {
         const batch = await fetchCcxtWatchlistTickers(exId, Array.from(symSet));
         for (const [sym, snap] of Object.entries(batch)) {
           if (snap && Number.isFinite(snap.last) && snap.last > 0) {
@@ -849,6 +881,22 @@ export default function App() {
               bid: snap.bid,
               ask: snap.ask,
             };
+          }
+        }
+      }
+      if (yahooTracked.size > 0) {
+        const yahooBatch = await fetchYahooWatchlistTickers(Array.from(yahooTracked.keys()));
+        for (const [sym, snap] of Object.entries(yahooBatch)) {
+          if (snap && Number.isFinite(snap.last) && snap.last > 0) {
+            const exSet = yahooTracked.get(sym);
+            if (!exSet) continue;
+            for (const exId of exSet) {
+              updates[`${exId}:${sym}`] = {
+                price: snap.last,
+                bid: snap.bid,
+                ask: snap.ask,
+              };
+            }
           }
         }
       }
@@ -974,6 +1022,14 @@ export default function App() {
     [paperAccount.positions, dataset.symbol, exchange]
   );
 
+  const activeSymbolPendingOrders = useMemo(
+    () =>
+      paperAccount.pendingOrders.filter(
+        (o) => o.symbol === dataset.symbol && o.exchange === exchange
+      ),
+    [paperAccount.pendingOrders, dataset.symbol, exchange]
+  );
+
   const handleUpdatePaperPositionSlTp = useCallback(
     (positionId: number, stopLoss?: number, takeProfit?: number): boolean => {
       unlockPaperAudio();
@@ -1051,11 +1107,15 @@ export default function App() {
       side: LivePaperSide;
       orderType: LivePaperOrderType;
       sizeUsd: number;
+      leverage?: number;
       limitPrice?: number;
       stopLoss?: number;
       takeProfit?: number;
+      setupTags?: string[];
+      note?: string;
     }) => {
       unlockPaperAudio();
+      const lev = opts.leverage ?? 1;
       if (opts.orderType === 'limit') {
         const res = placePaperLimitOrder(paperAccountRef.current, {
           symbol: dataset.symbol,
@@ -1063,8 +1123,11 @@ export default function App() {
           side: opts.side,
           limitPrice: opts.limitPrice ?? 0,
           sizeUsd: opts.sizeUsd,
+          leverage: lev,
           stopLoss: opts.stopLoss,
           takeProfit: opts.takeProfit,
+          setupTags: opts.setupTags,
+          note: opts.note,
         });
         if (res.error) {
           showToast('error', res.error);
@@ -1078,7 +1141,7 @@ export default function App() {
         }
         showToast(
           'success',
-          `Limit ${opts.side.toUpperCase()} placed on ${dataset.symbol} @ ${opts.limitPrice}`
+          `Limit ${opts.side.toUpperCase()} (${lev}x) placed on ${dataset.symbol} @ ${opts.limitPrice}`
         );
         return;
       }
@@ -1090,8 +1153,11 @@ export default function App() {
         side: opts.side,
         fillPrice,
         sizeUsd: opts.sizeUsd,
+        leverage: lev,
         stopLoss: opts.stopLoss,
         takeProfit: opts.takeProfit,
+        setupTags: opts.setupTags,
+        note: opts.note,
       });
       if (res.error) {
         showToast('error', res.error);
@@ -1105,7 +1171,7 @@ export default function App() {
       }
       showToast(
         'success',
-        `${res.closed ? 'Reversed' : 'Opened'} ${opts.side.toUpperCase()} ${dataset.symbol} @ ${fillPrice}`
+        `${res.closed ? 'Reversed' : 'Opened'} ${opts.side.toUpperCase()} (${lev}x) ${dataset.symbol} @ ${fillPrice}`
       );
     },
     [dataset.symbol, exchange, activeTicker, lastBarPrice, showToast, layout]
@@ -1131,6 +1197,117 @@ export default function App() {
       );
     },
     [dataset.symbol, exchange, activeTicker, getPaperPrice, showToast]
+  );
+
+  const handlePartialCloseLivePaperPosition = useCallback(
+    (positionId: number, fraction: number) => {
+      unlockPaperAudio();
+      const target = paperAccountRef.current.positions.find((p) => p.id === positionId);
+      if (!target) return;
+      const isCurrent = target.symbol === dataset.symbol && target.exchange === exchange;
+      const fallback = getPaperPrice(target.symbol, target.exchange) || target.entryPrice;
+      const exitPx = isCurrent
+        ? getExitPrice(target.side, activeTicker, fallback)
+        : fallback;
+      const res = partialClosePaperPosition(
+        paperAccountRef.current,
+        positionId,
+        fraction,
+        exitPx,
+        'Partial TP'
+      );
+      if (!res.closed) return;
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      if (paperSoundEnabledRef.current && res.closed.netPnl > 0) {
+        playPaperTriggerSound('TP');
+      }
+      const sign = res.closed.netPnl >= 0 ? '+' : '';
+      showToast(
+        res.closed.netPnl >= 0 ? 'success' : 'info',
+        `Scaled out ${Math.round(fraction * 100)}% ${res.closed.symbol} @ ${exitPx} · ${sign}$${res.closed.netPnl.toFixed(2)}`
+      );
+    },
+    [dataset.symbol, exchange, activeTicker, getPaperPrice, showToast]
+  );
+
+  const handleSetPaperPositionBreakeven = useCallback(
+    (positionId: number) => {
+      unlockPaperAudio();
+      const target = paperAccountRef.current.positions.find((p) => p.id === positionId);
+      if (!target) return;
+      const curPx = getPaperPrice(target.symbol, target.exchange) || target.entryPrice;
+      const res = setPositionBreakeven(paperAccountRef.current, positionId, curPx);
+      if (res.error) {
+        showToast('error', res.error);
+        return;
+      }
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      showToast('success', `Stop moved to fee-offset breakeven (${res.stopLoss})`);
+    },
+    [getPaperPrice, showToast]
+  );
+
+  const handleSetPaperPositionTrailing = useCallback(
+    (
+      positionId: number,
+      config: { mode: 'pct' | 'price'; distance: number; active: boolean } | null
+    ) => {
+      unlockPaperAudio();
+      const target = paperAccountRef.current.positions.find((p) => p.id === positionId);
+      if (!target) return;
+      const curPx = getPaperPrice(target.symbol, target.exchange) || target.entryPrice;
+      const res = setPositionTrailingStop(paperAccountRef.current, positionId, config, curPx);
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      showToast(
+        'info',
+        config?.active
+          ? `Trailing SL enabled (${config.distance}${config.mode === 'pct' ? '%' : '$'})`
+          : 'Trailing SL disabled'
+      );
+    },
+    [getPaperPrice, showToast]
+  );
+
+  const handleUpdatePendingLimitPrice = useCallback(
+    (orderId: number, limitPrice: number) => {
+      unlockPaperAudio();
+      const res = updatePendingLimitPrice(paperAccountRef.current, orderId, limitPrice);
+      if (!res.order) return;
+      paperAccountRef.current = res.account;
+      setPaperAccount(res.account);
+      showToast('info', `Limit order moved to ${res.order.limitPrice}`);
+      const isCurrent = res.order.symbol === dataset.symbol && res.order.exchange === exchange;
+      const barPx = dataset.bars.length > 0 ? dataset.bars[dataset.bars.length - 1].close : 0;
+      const curPx = isCurrent
+        ? activeTicker?.last && activeTicker.last > 0
+          ? activeTicker.last
+          : barPx
+        : getPaperPrice(res.order.symbol, res.order.exchange);
+      if (curPx > 0) {
+        runPaperTriggerCheck({
+          [`${res.order.exchange}:${res.order.symbol}`]: {
+            price: curPx,
+            bid: isCurrent ? activeTicker?.bid : undefined,
+            ask: isCurrent ? activeTicker?.ask : undefined,
+          },
+        });
+      }
+    },
+    [dataset.symbol, dataset.bars, exchange, activeTicker, getPaperPrice, runPaperTriggerCheck, showToast]
+  );
+
+  const handleCancelPendingOrder = useCallback(
+    (orderId: number) => {
+      applyPaperAccountUpdate((prev) => ({
+        ...prev,
+        pendingOrders: prev.pendingOrders.filter((o) => o.id !== orderId),
+      }));
+      showToast('info', 'Canceled limit order');
+    },
+    [applyPaperAccountUpdate, showToast]
   );
 
   const handleCloseAllLivePaperPositions = useCallback(() => {
@@ -2027,12 +2204,24 @@ export default function App() {
               entryPrice: activePaperPosition.entryPrice,
               qty: activePaperPosition.qty,
               sizeUsd: activePaperPosition.sizeUsd,
+              leverage: activePaperPosition.leverage,
+              liquidationPrice: activePaperPosition.liquidationPrice,
+              isTrailingStop: Boolean(activePaperPosition.trailingStop?.active),
               stopLoss: activePaperPosition.stopLoss,
               takeProfit: activePaperPosition.takeProfit,
             }
           : null
       }
+      pendingOrders={activeSymbolPendingOrders.map((o) => ({
+        id: o.id,
+        side: o.side,
+        limitPrice: o.limitPrice,
+        sizeUsd: o.sizeUsd,
+        leverage: o.leverage,
+      }))}
       onUpdatePositionSlTp={handleUpdatePaperPositionSlTp}
+      onUpdatePendingOrderPrice={handleUpdatePendingLimitPrice}
+      onCancelPendingOrder={handleCancelPendingOrder}
       onClosePosition={handleCloseLivePaperPosition}
       chartSettings={chartSettings}
       onOpenChartSettings={() => setShowSettingsModal(true)}
@@ -2396,6 +2585,12 @@ export default function App() {
       onFetchHistoricalFromDate={(dateStr) => void handleFetchHistoricalFromDate(dateStr, false)}
       isCrypto={isCryptoPair(dataset.symbol)}
       isLoadingData={loadingData}
+      onSendToPaper={(preset) => {
+        setPaperTicketPreset({ ...preset, seq: Date.now() });
+        setShowPaperTicket(true);
+        setRightDrawer(null);
+        showToast('info', 'Copied SL/TP preset into Paper Trade ticket');
+      }}
     />
   );
 
@@ -3407,14 +3602,10 @@ export default function App() {
                             void loadSymbol(sym, interval, range, exId);
                           }}
                           onClosePosition={handleCloseLivePaperPosition}
+                          onPartialClosePosition={handlePartialCloseLivePaperPosition}
+                          onSetPositionBreakeven={handleSetPaperPositionBreakeven}
                           onCloseAllPositions={handleCloseAllLivePaperPositions}
-                          onCancelOrder={(orderId) => {
-                            applyPaperAccountUpdate((prev) => ({
-                              ...prev,
-                              pendingOrders: prev.pendingOrders.filter((o) => o.id !== orderId),
-                            }));
-                            showToast('info', 'Canceled limit order');
-                          }}
+                          onCancelOrder={handleCancelPendingOrder}
                           onUpdatePositionNote={(positionId, note) =>
                             applyPaperAccountUpdate((prev) => ({
                               ...prev,
@@ -3495,6 +3686,9 @@ export default function App() {
             getPrice={getPaperPrice}
             onPlaceOrder={handlePlaceLivePaperOrder}
             onClosePosition={handleCloseLivePaperPosition}
+            onPartialClosePosition={handlePartialCloseLivePaperPosition}
+            onSetPositionBreakeven={handleSetPaperPositionBreakeven}
+            onSetPositionTrailing={handleSetPaperPositionTrailing}
             onUpdatePositionSlTp={(positionId, stopLoss, takeProfit) => {
               const triggered = handleUpdatePaperPositionSlTp(positionId, stopLoss, takeProfit);
               if (!triggered) {
@@ -3507,6 +3701,7 @@ export default function App() {
               setPaperAccount(fresh);
               showToast('info', `Paper account reset to $${fresh.startingBalance.toLocaleString()}`);
             }}
+            preset={paperTicketPreset}
             soundEnabled={paperSoundEnabled}
             onToggleSound={() => {
               const next = !paperSoundEnabledRef.current;
@@ -3538,6 +3733,15 @@ export default function App() {
                 setGridPanes((prev) => prev.map((p) => ({ ...p, symbol: sym, exchange })));
               }
               loadSymbol(sym, interval, range, exchange);
+            }}
+            onQuickAlert={(sym, price) => {
+              setAlertPrefill({
+                kind: 'price',
+                symbol: sym,
+                targetValue: price,
+              });
+              setShowPaperTicket(false);
+              setRightDrawer('alerts');
             }}
           />
         )}

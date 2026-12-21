@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Play, ArrowUpDown, Calendar, Rewind, RotateCcw } from 'lucide-react';
+import { ArrowUpDown, ArrowUpRight, BookmarkPlus, Calendar, Download, Play, Rewind, RotateCcw, X } from 'lucide-react';
 import type {
   BacktestResult,
   OHLCVBar,
   PineInputOverrides,
+  StrategyBaselineSnapshot,
   SweepPoint,
   Timeframe,
 } from '../types/trading';
@@ -42,9 +43,30 @@ interface StrategyTesterProps {
   onFetchHistoricalFromDate?: (startDate: string) => void;
   isCrypto?: boolean;
   isLoadingData?: boolean;
+  onSendToPaper?: (preset: { slPct?: number; tpPct?: number; note?: string }) => void;
 }
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const BASELINES_STORAGE_KEY = 'pinebench.strategy_baselines.v1';
+
+function loadBaselines(): StrategyBaselineSnapshot[] {
+  try {
+    const raw = window.localStorage.getItem(BASELINES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 3) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBaselines(items: StrategyBaselineSnapshot[]): void {
+  try {
+    window.localStorage.setItem(BASELINES_STORAGE_KEY, JSON.stringify(items.slice(0, 3)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export const StrategyTester: React.FC<StrategyTesterProps> = ({
   result,
@@ -68,11 +90,13 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
   onFetchHistoricalFromDate,
   isCrypto = false,
   isLoadingData = false,
+  onSendToPaper,
 }) => {
   const [tab, setTab] = useState<TesterTab>('overview');
   const [tradeFilter, setTradeFilter] = useState<TradeFilter>('all');
   const [sortKey, setSortKey] = useState<TradeSortKey>('id');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [baselines, setBaselines] = useState<StrategyBaselineSnapshot[]>(() => loadBaselines());
 
   // Optimizer state
   const numericInputs = useMemo(
@@ -213,12 +237,68 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
           })}
         </div>
 
-        <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap shrink-0">
-          <span>{result.config.title}</span>
-          <span aria-hidden="true">·</span>
-          <span>Cap {formatCurrency(result.config.initialCapital, true)}</span>
-          <span aria-hidden="true">·</span>
-          <span>Comm {result.config.commissionValue}{result.config.commissionType === 'percent' ? '%' : '$'}</span>
+        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums whitespace-nowrap shrink-0">
+          <span className="hidden lg:inline">{result.config.title}</span>
+          <span className="hidden lg:inline" aria-hidden="true">·</span>
+          <span className="hidden md:inline">Cap {formatCurrency(result.config.initialCapital, true)}</span>
+          <span className="hidden md:inline" aria-hidden="true">·</span>
+          <span className="hidden md:inline">Comm {result.config.commissionValue}{result.config.commissionType === 'percent' ? '%' : '$'}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const snap: StrategyBaselineSnapshot = {
+                id: `b-${Date.now()}`,
+                label: `${symbol} ${interval} · Run ${baselines.length + 1}`,
+                symbol,
+                interval,
+                savedAt: Date.now(),
+                netProfitPct: m.netProfitPct,
+                netProfit: m.netProfit,
+                maxDrawdownPct: m.maxDrawdownPct,
+                sharpeRatio: m.sharpeRatio,
+                profitFactor: Number.isFinite(m.all.profitFactor) ? m.all.profitFactor : 99,
+                winRatePct: m.all.winRatePct,
+                totalTrades: m.all.totalTrades,
+                expectancy: m.all.expectancy,
+                inputOverrides: { ...inputOverrides },
+              };
+              const next = [snap, ...baselines].slice(0, 3);
+              setBaselines(next);
+              saveBaselines(next);
+            }}
+            title="Pin current run for side-by-side comparison (max 3)"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-sans font-medium rounded border border-[#e4e4e7] dark:border-[#262629] bg-white dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] hover:border-[#2962ff] hover:text-[#2962ff] cursor-pointer"
+          >
+            <BookmarkPlus className="w-3 h-3" />
+            <span>Save Baseline</span>
+          </button>
+          {onSendToPaper && (
+            <button
+              type="button"
+              onClick={() => {
+                const findPct = (patterns: RegExp[], fallback: number) => {
+                  const hit = result.inputs.find(
+                    (inp) =>
+                      (inp.type === 'int' || inp.type === 'float') &&
+                      patterns.some((p) => p.test(inp.varName) || p.test(inp.title))
+                  );
+                  if (!hit) return fallback;
+                  const raw = Number(inputOverrides[hit.varName] ?? hit.defaultValue);
+                  return Number.isFinite(raw) && raw > 0 && raw <= 50 ? raw : fallback;
+                };
+                onSendToPaper({
+                  slPct: findPct([/sl/i, /stop/i], 2),
+                  tpPct: findPct([/tp/i, /target/i, /profit/i], 4),
+                  note: `${result.config.title || 'Strategy'} (${interval})`,
+                });
+              }}
+              title="Copy SL/TP preset into live Paper Trade ticket"
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-sans font-semibold rounded border border-[#0fa981]/50 bg-[#0fa981]/10 text-[#0fa981] hover:bg-[#0fa981]/20 cursor-pointer"
+            >
+              <ArrowUpRight className="w-3 h-3" />
+              <span>Paper</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -391,6 +471,91 @@ export const StrategyTester: React.FC<StrategyTesterProps> = ({
                 tone={m.all.expectancy >= 0 ? 'pos' : 'neg'}
               />
             </div>
+
+            {/* Pinned Baseline Comparison Strip */}
+            {baselines.length > 0 && (
+              <div className="border-b border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6]/50 dark:bg-[#18181a]/50 px-3 py-1.5 shrink-0 overflow-x-auto">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7a7a82]">
+                    Baseline Comparison ({baselines.length}/3)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBaselines([]);
+                      saveBaselines([]);
+                    }}
+                    className="text-[10px] text-[#7a7a82] hover:text-[#e53945] cursor-pointer"
+                  >
+                    Clear All
+                  </button>
+                </div>
+                <table className="w-full text-left border-collapse text-[10px] font-mono tabular-nums">
+                  <thead className="text-[#7a7a82] font-sans">
+                    <tr>
+                      <th className="py-0.5 pr-2 font-medium">Run</th>
+                      <th className="py-0.5 px-2 font-medium text-right">Net % (Δ)</th>
+                      <th className="py-0.5 px-2 font-medium text-right">Max DD % (Δ)</th>
+                      <th className="py-0.5 px-2 font-medium text-right">Sharpe</th>
+                      <th className="py-0.5 px-2 font-medium text-right">PF</th>
+                      <th className="py-0.5 px-2 font-medium text-right">WR %</th>
+                      <th className="py-0.5 px-2 font-medium text-right">Trades</th>
+                      <th className="py-0.5 pl-2 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#e4e4e7]/60 dark:divide-[#262629]/60">
+                    {baselines.map((b) => {
+                      const netDelta = m.netProfitPct - b.netProfitPct;
+                      const ddDelta = m.maxDrawdownPct - b.maxDrawdownPct;
+                      return (
+                        <tr key={b.id}>
+                          <td className="py-1 pr-2 font-sans font-medium text-[#121212] dark:text-[#e4e4e7] whitespace-nowrap">
+                            {b.label}
+                          </td>
+                          <td className="py-1 px-2 text-right whitespace-nowrap">
+                            <span>{formatPct(b.netProfitPct, 2, true)}</span>{' '}
+                            <span className={netDelta >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
+                              ({netDelta >= 0 ? '+' : ''}{netDelta.toFixed(2)}%)
+                            </span>
+                          </td>
+                          <td className="py-1 px-2 text-right whitespace-nowrap">
+                            <span>-{b.maxDrawdownPct.toFixed(2)}%</span>{' '}
+                            <span className={ddDelta <= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
+                              ({ddDelta >= 0 ? '+' : ''}{ddDelta.toFixed(2)}%)
+                            </span>
+                          </td>
+                          <td className="py-1 px-2 text-right">{b.sharpeRatio.toFixed(2)}</td>
+                          <td className="py-1 px-2 text-right">{b.profitFactor >= 99 ? '∞' : b.profitFactor.toFixed(2)}</td>
+                          <td className="py-1 px-2 text-right">{b.winRatePct.toFixed(1)}%</td>
+                          <td className="py-1 px-2 text-right">{b.totalTrades}</td>
+                          <td className="py-1 pl-2 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onApplySweepParams(b.inputOverrides)}
+                              className="text-[10px] font-sans text-[#2962ff] dark:text-[#5b8cff] hover:underline mr-2 cursor-pointer"
+                            >
+                              Restore
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = baselines.filter((x) => x.id !== b.id);
+                                setBaselines(next);
+                                saveBaselines(next);
+                              }}
+                              aria-label="Remove baseline"
+                              className="text-[#7a7a82] hover:text-[#e53945] align-middle cursor-pointer"
+                            >
+                              <X className="w-3 h-3 inline" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             {/* Equity & Drawdown Chart */}
             <div className="flex-1 min-h-[200px]">

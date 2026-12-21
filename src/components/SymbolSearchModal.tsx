@@ -11,7 +11,7 @@ interface SymbolSearchModalProps {
   onClose: () => void;
 }
 
-const ASSET_FILTERS = ['All', 'Crypto', 'Equities'] as const;
+const ASSET_FILTERS = ['All', 'Crypto', 'Forex', 'Futures', 'Equities'] as const;
 type AssetFilter = (typeof ASSET_FILTERS)[number];
 
 export function getSymbolBadgeStyle(symbol: string): { bg: string; label: string } {
@@ -24,6 +24,18 @@ export function getSymbolBadgeStyle(symbol: string): { bg: string; label: string
   if (s.startsWith('DOGE')) return { bg: '#c2a633', label: 'D' };
   if (s.startsWith('ADA')) return { bg: '#0033ad', label: 'A' };
   if (s.startsWith('AVAX')) return { bg: '#e84142', label: 'A' };
+  if (s.endsWith('=X')) {
+    if (s.startsWith('EUR')) return { bg: '#2563eb', label: '€' };
+    if (s.startsWith('GBP')) return { bg: '#7c3aed', label: '£' };
+    if (s.includes('JPY')) return { bg: '#dc2626', label: '¥' };
+    return { bg: '#0891b2', label: 'FX' };
+  }
+  if (s.endsWith('=F')) {
+    if (s.startsWith('GC')) return { bg: '#ca8a04', label: 'Au' };
+    if (s.startsWith('SI')) return { bg: '#64748b', label: 'Ag' };
+    if (s.startsWith('CL') || s.startsWith('NG')) return { bg: '#ea580c', label: s.slice(0, 2) };
+    return { bg: '#0f766e', label: s.replace('=F', '').slice(0, 2) };
+  }
   if (s.startsWith('SPY') || s.startsWith('QQQ')) return { bg: '#0fa981', label: s[0] };
   return { bg: '#3b82f6', label: s[0] ?? '?' };
 }
@@ -64,13 +76,17 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const qCompact = q.replace(/\//g, '');
     return TICKER_PRESETS.filter((item) => {
       if (filter === 'Crypto' && item.assetClass !== 'Crypto') return false;
+      if (filter === 'Forex' && item.assetClass !== 'Forex') return false;
+      if (filter === 'Futures' && item.assetClass !== 'Futures') return false;
       if (filter === 'Equities' && item.assetClass !== 'Equity' && item.assetClass !== 'Index ETF') return false;
 
       if (!q) return true;
-      const symbolMatch = item.symbol.toLowerCase().includes(q);
-      const nameMatch = item.name.toLowerCase().split(/[\s/]+/).some((w) => w.startsWith(q));
+      const symbolLower = item.symbol.toLowerCase();
+      const symbolMatch = symbolLower.includes(q) || symbolLower.includes(qCompact);
+      const nameMatch = item.name.toLowerCase().includes(q) || item.name.toLowerCase().split(/[\s/]+/).some((w) => w.startsWith(q));
       const assetMatch = item.assetClass.toLowerCase().includes(q);
 
       return symbolMatch || nameMatch || assetMatch;

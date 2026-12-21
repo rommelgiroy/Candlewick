@@ -60,6 +60,14 @@ export function isCryptoPair(symbol: string): boolean {
   return symbol.includes('/');
 }
 
+export function isForexSymbol(symbol: string): boolean {
+  return symbol.toUpperCase().endsWith('=X');
+}
+
+export function isFuturesSymbol(symbol: string): boolean {
+  return symbol.toUpperCase().endsWith('=F');
+}
+
 export function formatBarDate(timestampSec: number, interval: Timeframe): string {
   const d = new Date(timestampSec * 1000);
   const y = d.getUTCFullYear();
@@ -76,7 +84,7 @@ export function formatBarDate(timestampSec: number, interval: Timeframe): string
 export interface TickerPreset {
   symbol: string;
   name: string;
-  assetClass: 'Crypto' | 'Index ETF' | 'Equity' | 'Commodity' | 'Bond ETF';
+  assetClass: 'Crypto' | 'Forex' | 'Futures' | 'Index ETF' | 'Equity' | 'Commodity' | 'Bond ETF';
   basePrice: number;
   annualDrift: number;
   annualVol: number;
@@ -84,6 +92,7 @@ export interface TickerPreset {
 }
 
 export const TICKER_PRESETS: TickerPreset[] = [
+  // Crypto (CCXT live)
   { symbol: 'BTC/USDT', name: 'Bitcoin / Tether', assetClass: 'Crypto', basePrice: 94500, annualDrift: 0.36, annualVol: 0.54, currency: 'USDT' },
   { symbol: 'ETH/USDT', name: 'Ethereum / Tether', assetClass: 'Crypto', basePrice: 3320, annualDrift: 0.28, annualVol: 0.62, currency: 'USDT' },
   { symbol: 'SOL/USDT', name: 'Solana / Tether', assetClass: 'Crypto', basePrice: 185, annualDrift: 0.45, annualVol: 0.78, currency: 'USDT' },
@@ -94,6 +103,26 @@ export const TICKER_PRESETS: TickerPreset[] = [
   { symbol: 'LINK/USDT', name: 'Chainlink / Tether', assetClass: 'Crypto', basePrice: 22.4, annualDrift: 0.28, annualVol: 0.68, currency: 'USDT' },
   { symbol: 'ADA/USDT', name: 'Cardano / Tether', assetClass: 'Crypto', basePrice: 0.88, annualDrift: 0.18, annualVol: 0.74, currency: 'USDT' },
   { symbol: 'SUI/USDT', name: 'Sui / Tether', assetClass: 'Crypto', basePrice: 3.45, annualDrift: 0.38, annualVol: 0.82, currency: 'USDT' },
+  // Forex (Yahoo FX live)
+  { symbol: 'EURUSD=X', name: 'EUR/USD Euro Dollar', assetClass: 'Forex', basePrice: 1.084, annualDrift: 0.01, annualVol: 0.08, currency: 'USD' },
+  { symbol: 'GBPUSD=X', name: 'GBP/USD Pound Dollar', assetClass: 'Forex', basePrice: 1.268, annualDrift: 0.01, annualVol: 0.09, currency: 'USD' },
+  { symbol: 'USDJPY=X', name: 'USD/JPY Dollar Yen', assetClass: 'Forex', basePrice: 152.4, annualDrift: 0.02, annualVol: 0.1, currency: 'JPY' },
+  { symbol: 'AUDUSD=X', name: 'AUD/USD Aussie Dollar', assetClass: 'Forex', basePrice: 0.654, annualDrift: 0.01, annualVol: 0.1, currency: 'USD' },
+  { symbol: 'USDCAD=X', name: 'USD/CAD Dollar Loonie', assetClass: 'Forex', basePrice: 1.385, annualDrift: 0.01, annualVol: 0.08, currency: 'CAD' },
+  { symbol: 'USDCHF=X', name: 'USD/CHF Dollar Franc', assetClass: 'Forex', basePrice: 0.882, annualDrift: 0.0, annualVol: 0.08, currency: 'CHF' },
+  { symbol: 'EURGBP=X', name: 'EUR/GBP Euro Pound', assetClass: 'Forex', basePrice: 0.855, annualDrift: 0.0, annualVol: 0.07, currency: 'GBP' },
+  { symbol: 'NZDUSD=X', name: 'NZD/USD Kiwi Dollar', assetClass: 'Forex', basePrice: 0.598, annualDrift: 0.0, annualVol: 0.1, currency: 'USD' },
+  // Futures (CME / COMEX / NYMEX live)
+  { symbol: 'ES=F', name: 'S&P 500 E-Mini Futures', assetClass: 'Futures', basePrice: 5980, annualDrift: 0.12, annualVol: 0.16, currency: 'USD' },
+  { symbol: 'NQ=F', name: 'Nasdaq 100 E-Mini Futures', assetClass: 'Futures', basePrice: 21150, annualDrift: 0.16, annualVol: 0.22, currency: 'USD' },
+  { symbol: 'YM=F', name: 'Dow Jones E-Mini Futures', assetClass: 'Futures', basePrice: 43800, annualDrift: 0.1, annualVol: 0.15, currency: 'USD' },
+  { symbol: 'RTY=F', name: 'Russell 2000 E-Mini Futures', assetClass: 'Futures', basePrice: 2310, annualDrift: 0.11, annualVol: 0.23, currency: 'USD' },
+  { symbol: 'GC=F', name: 'Gold Futures (COMEX)', assetClass: 'Futures', basePrice: 2680, annualDrift: 0.11, annualVol: 0.16, currency: 'USD' },
+  { symbol: 'SI=F', name: 'Silver Futures (COMEX)', assetClass: 'Futures', basePrice: 31.2, annualDrift: 0.12, annualVol: 0.28, currency: 'USD' },
+  { symbol: 'CL=F', name: 'WTI Crude Oil Futures', assetClass: 'Futures', basePrice: 70.5, annualDrift: 0.04, annualVol: 0.34, currency: 'USD' },
+  { symbol: 'NG=F', name: 'Natural Gas Futures', assetClass: 'Futures', basePrice: 2.95, annualDrift: 0.02, annualVol: 0.52, currency: 'USD' },
+  { symbol: 'BTC=F', name: 'CME Bitcoin Futures', assetClass: 'Futures', basePrice: 95200, annualDrift: 0.36, annualVol: 0.54, currency: 'USD' },
+  // Equities & ETFs
   { symbol: 'SPY', name: 'SPDR S&P 500 ETF', assetClass: 'Index ETF', basePrice: 590, annualDrift: 0.13, annualVol: 0.16, currency: 'USD' },
   { symbol: 'QQQ', name: 'Invesco QQQ Trust', assetClass: 'Index ETF', basePrice: 510, annualDrift: 0.17, annualVol: 0.22, currency: 'USD' },
   { symbol: 'AAPL', name: 'Apple Inc.', assetClass: 'Equity', basePrice: 235, annualDrift: 0.16, annualVol: 0.24, currency: 'USD' },
@@ -101,6 +130,10 @@ export const TICKER_PRESETS: TickerPreset[] = [
 ];
 
 export const CRYPTO_WATCHLIST_SYMBOLS = TICKER_PRESETS.filter((t) => t.assetClass === 'Crypto').map(
+  (t) => t.symbol
+);
+
+export const NON_CRYPTO_WATCHLIST_SYMBOLS = TICKER_PRESETS.filter((t) => t.assetClass !== 'Crypto').map(
   (t) => t.symbol
 );
 
@@ -142,14 +175,21 @@ export function generateReferenceDataset(
     TICKER_PRESETS.find((t) => t.symbol === cleanSym) ?? {
       symbol: cleanSym,
       name: `${cleanSym} Reference`,
-      assetClass: isCryptoPair(cleanSym) ? ('Crypto' as const) : ('Equity' as const),
-      basePrice: isCryptoPair(cleanSym) ? 100 : 120,
-      annualDrift: 0.14,
-      annualVol: isCryptoPair(cleanSym) ? 0.6 : 0.25,
+      assetClass: isCryptoPair(cleanSym)
+        ? ('Crypto' as const)
+        : isForexSymbol(cleanSym)
+          ? ('Forex' as const)
+          : isFuturesSymbol(cleanSym)
+            ? ('Futures' as const)
+            : ('Equity' as const),
+      basePrice: isCryptoPair(cleanSym) ? 100 : isForexSymbol(cleanSym) ? 1.1 : 120,
+      annualDrift: isForexSymbol(cleanSym) ? 0.01 : 0.14,
+      annualVol: isCryptoPair(cleanSym) ? 0.6 : isForexSymbol(cleanSym) ? 0.09 : 0.25,
       currency: isCryptoPair(cleanSym) ? cleanSym.split('/')[1] || 'USDT' : 'USD',
     };
 
   const isCrypto = preset.assetClass === 'Crypto';
+  const isFx = preset.assetClass === 'Forex';
   const tfSec = timeframeToSeconds(interval);
   const count = 300;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -209,7 +249,17 @@ export function generateReferenceDataset(
     const volMult = regime === 'drawdown' ? 1.5 : 1 + Math.abs(ret / Math.max(volStep, 0.0001)) * 0.5;
     const volume = Number((baseVol * volMult * (0.65 + rng() * 0.7)).toFixed(isCrypto ? 2 : 0));
 
-    const decimals = price > 500 ? 2 : price > 10 ? 3 : price > 0.1 ? 4 : 6;
+    const decimals = isFx
+      ? cleanSym.includes('JPY')
+        ? 3
+        : 5
+      : price > 500
+        ? 2
+        : price > 10
+          ? 3
+          : price > 0.1
+            ? 4
+            : 6;
     bars.push({
       time: ts,
       date: formatBarDate(ts, interval),
@@ -295,6 +345,21 @@ export async function fetchCcxtWatchlistTickers(
       symbols: symbols.join(','),
     });
     const res = await fetch(`/api/ccxt/tickers?${params.toString()}`);
+    if (!res.ok) return {};
+    const data = (await res.json()) as { tickers?: Record<string, LiveTickerSnapshot> };
+    return data.tickers ?? {};
+  } catch {
+    return {};
+  }
+}
+
+export async function fetchYahooWatchlistTickers(
+  symbols: string[]
+): Promise<Record<string, LiveTickerSnapshot>> {
+  if (symbols.length === 0) return {};
+  try {
+    const params = new URLSearchParams({ symbols: symbols.join(',') });
+    const res = await fetch(`/api/yahoo/tickers?${params.toString()}`);
     if (!res.ok) return {};
     const data = (await res.json()) as { tickers?: Record<string, LiveTickerSnapshot> };
     return data.tickers ?? {};
