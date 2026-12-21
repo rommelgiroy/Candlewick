@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Moon, RotateCcw, Sun, X } from 'lucide-react';
 import type { ChartSettings } from '../types/trading';
+import { TIMEZONES, getTimezoneOffsetLabel } from '../utils/timezone';
 
 const CHART_SETTINGS_KEY = 'pinebench.chart_settings.v1';
 
@@ -54,6 +55,8 @@ interface ChartSettingsModalProps {
   onReset: () => void;
   onChangeTheme: (theme: 'dark' | 'light') => void;
   onChangePaperFeePct?: (feePct: number) => void;
+  timezone?: string;
+  onChangeTimezone?: (tz: string) => void;
   onClose: () => void;
 }
 
@@ -65,6 +68,8 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
   onReset,
   onChangeTheme,
   onChangePaperFeePct,
+  timezone = 'UTC',
+  onChangeTimezone,
   onClose,
 }) => {
   const [tab, setTab] = useState<'chart' | 'trading'>('chart');
@@ -260,6 +265,31 @@ export const ChartSettingsModal: React.FC<ChartSettingsModalProps> = ({
                     </label>
                   );
                 })}
+
+                {/* Time Zone Selector */}
+                {onChangeTimezone && (
+                  <div className="pt-2 border-t border-[#e4e4e7] dark:border-[#262629] flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
+                        Time Zone
+                      </div>
+                      <div className="text-[10px] text-[#7a7a82]">
+                        Adjusts bottom time axis and live clock
+                      </div>
+                    </div>
+                    <select
+                      value={timezone}
+                      onChange={(e) => onChangeTimezone(e.target.value)}
+                      className="max-w-[200px] px-2.5 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff] truncate cursor-pointer font-mono"
+                    >
+                      {TIMEZONES.map((tz) => (
+                        <option key={tz.id} value={tz.id}>
+                          {getTimezoneOffsetLabel(tz.id)} - {tz.label.split(' (')[0]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
             </>
           ) : (

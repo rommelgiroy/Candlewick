@@ -40,6 +40,7 @@ interface SplitChartPaneProps {
   onFinishTool?: () => void;
   onCreateAlertFromDrawing?: (symbol: string, drawing: ChartDrawing, price: number) => void;
   onOpenChartSettings?: () => void;
+  timezone?: string;
 }
 
 export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
@@ -64,6 +65,7 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   onFinishTool,
   onCreateAlertFromDrawing,
   onOpenChartSettings,
+  timezone,
 }) => {
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -249,6 +251,7 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             syncCrosshair={syncCrosshair}
             compact
             hideFavoriteBar
+            timezone={timezone}
           />
         )}
       </div>

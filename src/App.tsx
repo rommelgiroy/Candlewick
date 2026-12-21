@@ -120,6 +120,13 @@ import { SplitChartPane } from './components/SplitChartPane';
 import { ObjectTreePanel } from './components/ObjectTreePanel';
 import { AlertsPanel, type AlertDraftPrefill } from './components/AlertsPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
+import { TimezoneModal } from './components/TimezoneModal';
+import {
+  formatTimezoneClock,
+  getTimezoneOffsetLabel,
+  loadSavedTimezone,
+  saveTimezone,
+} from './utils/timezone';
 import { getDisplayBars } from './utils/chartTransforms';
 import {
   evaluateSymbolAlerts,
@@ -322,9 +329,17 @@ export default function App() {
   const [showLayoutMenu, setShowLayoutMenu] = useState(false);
   const layoutMenuRef = useRef<HTMLDivElement>(null);
   const [activeQuickRange, setActiveQuickRange] = useState<string>('ALL');
-  const [utcClock, setUtcClock] = useState<string>(() =>
-    new Date().toISOString().slice(11, 19)
+  const [timezone, setTimezone] = useState<string>(() => loadSavedTimezone());
+  const [showTimezoneModal, setShowTimezoneModal] = useState<boolean>(false);
+  const [clockTime, setClockTime] = useState<string>(() =>
+    formatTimezoneClock(new Date(), timezone)
   );
+
+  const handleSelectTimezone = useCallback((tzId: string) => {
+    setTimezone(tzId);
+    saveTimezone(tzId);
+    setClockTime(formatTimezoneClock(new Date(), tzId));
+  }, []);
 
   // Saved strategies (localStorage)
   const [strategies, setStrategies] = useState<SavedStrategy[]>(() => loadSavedStrategies());
@@ -481,12 +496,13 @@ export default function App() {
     }
   }, [chartTabs]);
 
-  // Live UTC footer clock
+  // Live footer clock formatted in active timezone
   useEffect(() => {
-    const tick = () => setUtcClock(new Date().toISOString().slice(11, 19));
+    const tick = () => setClockTime(formatTimezoneClock(new Date(), timezone));
+    tick();
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [timezone]);
 
   // Close Indicators, Timeframe & Layout dropdowns on outside click
   useEffect(() => {
@@ -1920,6 +1936,7 @@ export default function App() {
       syncCrosshair={gridSync.crosshair}
       compact={compactMode}
       hideFavoriteBar={hideFavBar || !showFavoriteBar}
+      timezone={timezone}
     />
   );
 
@@ -2046,6 +2063,7 @@ export default function App() {
                   onFinishTool={() => setActiveTool('crosshair')}
                   onCreateAlertFromDrawing={handleCreateAlertFromDrawing}
                   onOpenChartSettings={() => setShowSettingsModal(true)}
+                  timezone={timezone}
                 />
               );
             })}
@@ -2537,21 +2555,6 @@ export default function App() {
             </span>
           </button>
 
-          {/* Add / Compare Symbol Circle Button */}
-          <button
-            type="button"
-            onClick={() => setShowWorkspace((v) => !v)}
-            title="Compare pairs & open multi-pair workspace"
-            aria-label="Compare pairs"
-            className={`w-6 h-6 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ml-0.5 ${
-              showWorkspace
-                ? 'border-[#0fa981] text-[#0fa981] bg-[#0fa981]/10'
-                : 'border-[#d4d4d8] dark:border-[#3f3f46] text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:border-[#71717a]'
-            }`}
-          >
-            <Plus className="w-3 h-3" />
-          </button>
-
           <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1.5 shrink-0" />
 
           {/* Timeframe Dropdown Button */}
@@ -2610,7 +2613,7 @@ export default function App() {
 
           <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
 
-          {/* Indicators Dropdown (LuxAlgo Top 10 + Classic + Custom Pine Scripts) */}
+          {/* Indicators Dropdown (Technical Indicators + Custom Pine Scripts) */}
           <div ref={indicatorsMenuRef} className="relative shrink-0">
             <button
               type="button"
@@ -3707,10 +3710,20 @@ export default function App() {
           })}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0 text-[11px] font-mono tabular-nums text-[#71717a] dark:text-[#a1a1aa]">
+        <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono tabular-nums text-[#71717a] dark:text-[#a1a1aa]">
           {loadingData && <span className="hidden sm:inline text-[#0fa981]">Loading...</span>}
-          <span className="text-[#111113] dark:text-[#e4e4e7]">{utcClock}</span>
-          <span className="hidden sm:inline">UTC</span>
+          <button
+            type="button"
+            onClick={() => setShowTimezoneModal(true)}
+            title={`Time zone: ${timezone} (${getTimezoneOffsetLabel(timezone)}) · Click to change`}
+            aria-label="Change chart time zone"
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums text-[#71717a] dark:text-[#a1a1aa] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] border border-transparent hover:border-[#e4e4e7] dark:hover:border-[#2a2a2e] transition-all cursor-pointer group"
+          >
+            <span className="text-[#111113] dark:text-[#e4e4e7] font-semibold">{clockTime}</span>
+            <span className="px-1.5 py-0.2 text-[10px] rounded bg-[#f4f4f6] dark:bg-[#26262a] text-[#71717a] dark:text-[#9a9aa0] border border-[#e4e4e7] dark:border-[#323236] group-hover:border-[#0fa981]/50 group-hover:text-[#0fa981]">
+              {getTimezoneOffsetLabel(timezone)}
+            </span>
+          </button>
         </div>
       </footer>
 
@@ -3790,7 +3803,18 @@ export default function App() {
           onChangePaperFeePct={(feePct) =>
             setPaperAccount((prev) => ({ ...prev, feePct }))
           }
+          timezone={timezone}
+          onChangeTimezone={handleSelectTimezone}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {/* Chart Timezone Selector Modal */}
+      {showTimezoneModal && (
+        <TimezoneModal
+          activeTimezone={timezone}
+          onSelectTimezone={handleSelectTimezone}
+          onClose={() => setShowTimezoneModal(false)}
         />
       )}
 

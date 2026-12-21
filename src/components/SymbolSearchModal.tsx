@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { ChevronDown, Search, X } from 'lucide-react';
 import { CCXT_EXCHANGES, TICKER_PRESETS, isCryptoPair } from '../data/marketData';
 import type { CcxtExchangeId } from '../types/trading';
 
@@ -38,6 +38,8 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<AssetFilter>('All');
   const [exchange, setExchange] = useState<CcxtExchangeId>(activeExchange);
+  const [exchangeDropdownOpen, setExchangeDropdownOpen] = useState(false);
+  const exchangeDropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -49,36 +51,74 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  useEffect(() => {
+    if (!exchangeDropdownOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (exchangeDropdownRef.current && !exchangeDropdownRef.current.contains(e.target as Node)) {
+        setExchangeDropdownOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [exchangeDropdownOpen]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return TICKER_PRESETS.filter((item) => {
       if (filter === 'Crypto' && item.assetClass !== 'Crypto') return false;
-      if (filter === 'Equities' && item.assetClass === 'Crypto') return false;
+      if (filter === 'Equities' && item.assetClass !== 'Equity' && item.assetClass !== 'Index ETF') return false;
+
       if (!q) return true;
-      return (
-        item.symbol.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        item.assetClass.toLowerCase().includes(q)
-      );
+      const symbolMatch = item.symbol.toLowerCase().includes(q);
+      const nameMatch = item.name.toLowerCase().split(/[\s/]+/).some((w) => w.startsWith(q));
+      const assetMatch = item.assetClass.toLowerCase().includes(q);
+
+      return symbolMatch || nameMatch || assetMatch;
     });
   }, [query, filter]);
 
   const trimmedQuery = query.trim().toUpperCase();
   const exactExists = filtered.some((p) => p.symbol.toUpperCase() === trimmedQuery);
 
+  const resolveAndSelectSymbol = (q: string) => {
+    const clean = q.trim().toUpperCase();
+    if (!clean) return;
+    const exactMatch = filtered.find((p) => p.symbol.toUpperCase() === clean) ||
+      TICKER_PRESETS.find((p) => p.symbol.toUpperCase() === clean);
+    if (exactMatch) {
+      onSelect(exactMatch.symbol, exchange);
+      onClose();
+      return;
+    }
+    const baseMatch = filtered.find(
+      (p) =>
+        p.symbol.toUpperCase() === `${clean}/USDT` ||
+        p.symbol.toUpperCase() === `${clean}/USD` ||
+        p.symbol.toUpperCase().startsWith(clean + '/')
+    ) || TICKER_PRESETS.find(
+      (p) =>
+        p.symbol.toUpperCase() === `${clean}/USDT` ||
+        p.symbol.toUpperCase() === `${clean}/USD` ||
+        p.symbol.toUpperCase().startsWith(clean + '/')
+    );
+    if (baseMatch) {
+      onSelect(baseMatch.symbol, exchange);
+      onClose();
+      return;
+    }
+    if (filtered.length > 0) {
+      onSelect(filtered[0].symbol, exchange);
+      onClose();
+      return;
+    }
+    onSelect(clean, exchange);
+    onClose();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (trimmedQuery) {
-      if (exactExists) {
-        const match = filtered.find((p) => p.symbol.toUpperCase() === trimmedQuery)!;
-        onSelect(match.symbol, isCryptoPair(match.symbol) ? exchange : activeExchange);
-      } else if (filtered.length > 0 && trimmedQuery.length < 3) {
-        const first = filtered[0];
-        onSelect(first.symbol, isCryptoPair(first.symbol) ? exchange : activeExchange);
-      } else {
-        onSelect(trimmedQuery, exchange);
-      }
-      onClose();
+      resolveAndSelectSymbol(trimmedQuery);
     }
   };
 
@@ -107,7 +147,7 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
         </div>
 
         {/* Search Input */}
-        <form onSubmit={handleSubmit} className="px-4 py-3 border-b border-[#e4e4e7] dark:border-[#262629]">
+        <div className="px-4 py-3 border-b border-[#e4e4e7] dark:border-[#262629]">
           <div className="relative flex items-center">
             <Search className="w-4 h-4 text-[#71717a] absolute left-3 pointer-events-none" />
             <input
@@ -115,6 +155,14 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (trimmedQuery) {
+                    resolveAndSelectSymbol(trimmedQuery);
+                  }
+                }
+              }}
               placeholder="Search BTC/USDT, ETH/USDT, AAPL, NVDA..."
               className="w-full pl-9 pr-3 py-2 text-sm bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#2c2c30] rounded-lg text-[#111113] dark:text-[#f0f0f2] placeholder:text-[#71717a] focus:outline-none focus:border-[#0fa981]"
             />
@@ -138,23 +186,51 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs text-[#71717a]">
+            <div className="relative flex items-center gap-1.5 text-xs text-[#71717a]" ref={exchangeDropdownRef}>
               <span>Exchange</span>
-              <select
-                value={exchange}
-                onChange={(e) => setExchange(e.target.value as CcxtExchangeId)}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExchangeDropdownOpen((v) => !v);
+                }}
                 aria-label="Select crypto exchange"
-                className="px-2 py-1 text-xs font-medium rounded-md bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#2c2c30] text-[#111113] dark:text-[#f0f0f2] focus:outline-none focus:border-[#0fa981] cursor-pointer"
+                className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#2c2c30] text-[#111113] dark:text-[#f0f0f2] focus:outline-none focus:border-[#0fa981] cursor-pointer inline-flex items-center gap-1.5"
               >
-                {CCXT_EXCHANGES.map((ex) => (
-                  <option key={ex.id} value={ex.id}>
-                    {ex.name}
-                  </option>
-                ))}
-              </select>
+                <span>{CCXT_EXCHANGES.find((e) => e.id === exchange)?.name ?? exchange.toUpperCase()}</span>
+                <ChevronDown className="w-3 h-3 text-[#71717a]" />
+              </button>
+
+              {exchangeDropdownOpen && (
+                <div className="absolute right-0 top-full mt-1 z-50 w-44 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-1 max-h-60 overflow-y-auto">
+                  {CCXT_EXCHANGES.map((ex) => {
+                    const isSelected = ex.id === exchange;
+                    return (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setExchange(ex.id);
+                          setExchangeDropdownOpen(false);
+                          inputRef.current?.focus();
+                        }}
+                        className={`w-full px-3 py-1.5 text-left text-xs transition-colors cursor-pointer flex items-center justify-between ${
+                          isSelected
+                            ? 'bg-[#0fa981]/15 text-[#0fa981] font-medium'
+                            : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
+                        }`}
+                      >
+                        <span>{ex.name}</span>
+                        {isSelected && <span className="text-[10px]">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
-        </form>
+        </div>
 
         {/* Results */}
         <div className="flex-1 overflow-y-auto divide-y divide-[#e4e4e7]/70 dark:divide-[#262629]">
@@ -196,7 +272,7 @@ export const SymbolSearchModal: React.FC<SymbolSearchModalProps> = ({
                 key={item.symbol}
                 type="button"
                 onClick={() => {
-                  onSelect(item.symbol, isCryptoPair(item.symbol) ? exchange : activeExchange);
+                  onSelect(item.symbol, exchange);
                   onClose();
                 }}
                 className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${

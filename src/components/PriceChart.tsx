@@ -46,6 +46,7 @@ import { FavoriteToolsBar } from './FavoriteToolsBar';
 import { getSymbolBadgeStyle } from './SymbolSearchModal';
 import { getDrawingAlertPrice } from '../utils/alertEngine';
 import { crosshairBus } from '../utils/crosshairBus';
+import { formatBarDateInTz } from '../utils/timezone';
 
 export interface QuickIndicatorChip {
   id: string;
@@ -126,6 +127,7 @@ interface PriceChartProps {
   syncCrosshair?: boolean;
   compact?: boolean;
   hideFavoriteBar?: boolean;
+  timezone?: string;
 }
 
 interface CameraState {
@@ -417,6 +419,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   syncCrosshair = true,
   compact = false,
   hideFavoriteBar = false,
+  timezone = 'UTC',
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -511,6 +514,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     paneId,
     syncCrosshair,
     strategyTitle,
+    timezone,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
@@ -552,6 +556,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     paneId,
     syncCrosshair,
     strategyTitle,
+    timezone,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
@@ -662,23 +667,16 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   }, []);
 
   const formatBarDateAt = useCallback((barFloat: number): string => {
-    const { bars: bArr, timeframe: tf } = dataRef.current;
+    const { bars: bArr, timeframe: tf, timezone: tz = 'UTC' } = dataRef.current;
     if (bArr.length === 0) return '';
     const idx = Math.round(barFloat);
     if (idx >= 0 && idx < bArr.length) {
-      const raw = bArr[idx].date;
-      return isIntradayTimeframe(tf) && raw.length >= 16 ? raw.slice(5, 16) : raw.slice(0, 10);
+      return formatBarDateInTz(bArr[idx].time, tf, tz);
     }
     const last = bArr[bArr.length - 1];
     const tfSec = timeframeToSeconds(tf);
     const estTs = last.time + (idx - (bArr.length - 1)) * tfSec;
-    const d = new Date(estTs * 1000);
-    const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const da = String(d.getUTCDate()).padStart(2, '0');
-    if (isIntradayTimeframe(tf)) {
-      return `${mo}-${da} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-    }
-    return `${d.getUTCFullYear()}-${mo}-${da}`;
+    return formatBarDateInTz(estTs, tf, tz);
   }, []);
 
   const clampCamera = useCallback((start: number, end: number) => {
@@ -2118,6 +2116,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     const t = window.setTimeout(scheduleRender, 580);
     return () => window.clearTimeout(t);
   }, [liveTick?.seq, liveTick?.direction, scheduleRender]);
+
+  useEffect(() => {
+    scheduleRender();
+  }, [timezone, scheduleRender]);
 
   // Clear draft when tool changes
   useEffect(() => {

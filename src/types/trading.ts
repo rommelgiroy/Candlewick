@@ -209,17 +209,7 @@ export type QuickIndicatorType =
   | 'cci'
   | 'obv'
   | 'mfi'
-  | 'volume'
-  | 'smc'
-  | 'signals_overlays'
-  | 'hypertrend'
-  | 'supertrend_ai'
-  | 'trendlines_breaks'
-  | 'fvg'
-  | 'order_blocks'
-  | 'liquidity_sweeps'
-  | 'oscillator_matrix'
-  | 'predictive_ranges';
+  | 'volume';
 
 export type IndicatorSource = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4';
 
