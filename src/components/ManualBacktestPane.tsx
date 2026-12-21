@@ -44,6 +44,11 @@ import {
   formatPct,
   formatSignedCurrency,
 } from '../utils/storage';
+import {
+  loadPaperSoundEnabled,
+  playPaperTriggerSound,
+  unlockPaperAudio,
+} from '../utils/paperTrading';
 import { PriceChart } from './PriceChart';
 
 interface ManualBacktestPaneProps {
@@ -104,6 +109,14 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
 
   const stateRef = useRef(manualState);
   stateRef.current = manualState;
+
+  const commitManualState = useCallback(
+    (next: ManualBacktestState) => {
+      stateRef.current = next;
+      onChangeManualState(next);
+    },
+    [onChangeManualState]
+  );
 
   // Fetch OHLCV bars whenever symbol, exchange, timeframe, or startDate changes
   useEffect(() => {
@@ -300,6 +313,51 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
     []
   );
 
+  // Evaluate open trade against a range of bars [fromIdx..toIdx] (0-based into fullBars)
+  const evaluateManualTradeOnBars = useCallback(
+    (cur: ManualBacktestState, fromIdx: number, toIdx: number): ManualTrade[] => {
+      const active = cur.trades.find((t) => t.isOpen && t.symbol === activeSymbol);
+      if (!active || fullBars.length === 0) return cur.trades;
+      const start = Math.max(0, fromIdx);
+      const end = Math.min(fullBars.length - 1, toIdx);
+      for (let i = start; i <= end; i++) {
+        const bar = fullBars[i];
+        if (!bar) continue;
+        let exitPrice: number | null = null;
+        let reason: ManualTrade['reason'] | null = null;
+        if (active.direction === 'long') {
+          if (active.stopLoss && bar.low <= active.stopLoss) {
+            exitPrice = active.stopLoss;
+            reason = 'SL';
+          } else if (active.takeProfit && bar.high >= active.takeProfit) {
+            exitPrice = active.takeProfit;
+            reason = 'TP';
+          }
+        } else {
+          if (active.stopLoss && bar.high >= active.stopLoss) {
+            exitPrice = active.stopLoss;
+            reason = 'SL';
+          } else if (active.takeProfit && bar.low <= active.takeProfit) {
+            exitPrice = active.takeProfit;
+            reason = 'TP';
+          }
+        }
+        if (exitPrice !== null && reason !== null) {
+          if (loadPaperSoundEnabled() && (reason === 'SL' || reason === 'TP')) {
+            playPaperTriggerSound(reason);
+          }
+          return cur.trades.map((t) =>
+            t.id === active.id
+              ? closeTradeRecord(cur, active, i, bar.date, exitPrice!, reason!)
+              : t
+          );
+        }
+      }
+      return cur.trades;
+    },
+    [fullBars, activeSymbol, closeTradeRecord]
+  );
+
   // Step forward 1 bar and auto-check SL/TP hits on the newly revealed bar
   const stepForward = useCallback(() => {
     const cur = stateRef.current;
@@ -309,55 +367,25 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
       return;
     }
     const nextIdx = Math.min(fullBars.length, cur.barIndex + 1);
-    const bar = fullBars[nextIdx - 1];
-    let updatedTrades = cur.trades;
-    const active = cur.trades.find((t) => t.isOpen && t.symbol === activeSymbol);
+    const updatedTrades = evaluateManualTradeOnBars(cur, nextIdx - 1, nextIdx - 1);
 
-    if (active && bar) {
-      let exitPrice: number | null = null;
-      let reason: ManualTrade['reason'] | null = null;
-      if (active.direction === 'long') {
-        if (active.stopLoss && bar.low <= active.stopLoss) {
-          exitPrice = active.stopLoss;
-          reason = 'SL';
-        } else if (active.takeProfit && bar.high >= active.takeProfit) {
-          exitPrice = active.takeProfit;
-          reason = 'TP';
-        }
-      } else {
-        if (active.stopLoss && bar.high >= active.stopLoss) {
-          exitPrice = active.stopLoss;
-          reason = 'SL';
-        } else if (active.takeProfit && bar.low <= active.takeProfit) {
-          exitPrice = active.takeProfit;
-          reason = 'TP';
-        }
-      }
-      if (exitPrice !== null && reason !== null) {
-        updatedTrades = cur.trades.map((t) =>
-          t.id === active.id
-            ? closeTradeRecord(cur, active, nextIdx - 1, bar.date, exitPrice!, reason!)
-            : t
-        );
-      }
-    }
-
-    onChangeManualState({
+    commitManualState({
       ...cur,
       barIndex: nextIdx,
       trades: updatedTrades,
     });
-  }, [fullBars, activeSymbol, closeTradeRecord, onChangeManualState]);
+  }, [fullBars.length, evaluateManualTradeOnBars, commitManualState]);
 
   const stepBack = useCallback(() => {
     setPlaying(false);
     const cur = stateRef.current;
     const prevIdx = Math.max(minBarIdx, cur.barIndex - 1);
-    onChangeManualState({ ...cur, barIndex: prevIdx });
-  }, [minBarIdx, onChangeManualState]);
+    commitManualState({ ...cur, barIndex: prevIdx });
+  }, [minBarIdx, commitManualState]);
 
   const handleOpenPosition = useCallback(
     (direction: 'long' | 'short') => {
+      unlockPaperAudio();
       if (!currentBar) return;
       const cur = stateRef.current;
       let nextTrades = [...cur.trades];
@@ -415,9 +443,9 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
         note: '',
         isOpen: true,
       };
-      onChangeManualState({ ...cur, trades: [...nextTrades, opened] });
+      commitManualState({ ...cur, trades: [...nextTrades, opened] });
     },
-    [currentBar, activeSymbol, clampedIdx, closeTradeRecord, onChangeManualState]
+    [currentBar, activeSymbol, clampedIdx, closeTradeRecord, commitManualState]
   );
 
   const handleClosePosition = useCallback(() => {
@@ -430,8 +458,8 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
         ? closeTradeRecord(cur, existing, clampedIdx - 1, currentBar.date, currentBar.close, 'Manual')
         : t
     );
-    onChangeManualState({ ...cur, trades: updated });
-  }, [currentBar, activeSymbol, clampedIdx, closeTradeRecord, onChangeManualState]);
+    commitManualState({ ...cur, trades: updated });
+  }, [currentBar, activeSymbol, clampedIdx, closeTradeRecord, commitManualState]);
 
   // Playback timer (only in replay mode)
   useEffect(() => {
@@ -501,30 +529,46 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
         return { ...prev, bars: [...bars.slice(0, -1), updatedLast] };
       });
 
-      // Check SL / TP against live tick
+      // Check SL / TP against live tick (last + bid/ask)
       const cur = stateRef.current;
       const active = cur.trades.find((t) => t.isOpen && t.symbol === activeSymbol);
       if (active) {
         let hitPrice: number | null = null;
         let reason: ManualTrade['reason'] | null = null;
         if (active.direction === 'long') {
-          if (active.stopLoss && snap.last <= active.stopLoss) {
+          const slMark =
+            typeof snap.bid === 'number' && snap.bid > 0
+              ? Math.min(snap.last, snap.bid)
+              : snap.last;
+          const tpMark = Math.max(snap.last, snap.bid ?? 0);
+          if (active.stopLoss && slMark <= active.stopLoss) {
             hitPrice = active.stopLoss;
             reason = 'SL';
-          } else if (active.takeProfit && snap.last >= active.takeProfit) {
+          } else if (active.takeProfit && tpMark >= active.takeProfit) {
             hitPrice = active.takeProfit;
             reason = 'TP';
           }
         } else {
-          if (active.stopLoss && snap.last >= active.stopLoss) {
+          const slMark =
+            typeof snap.ask === 'number' && snap.ask > 0
+              ? Math.max(snap.last, snap.ask)
+              : snap.last;
+          const tpMark =
+            typeof snap.ask === 'number' && snap.ask > 0
+              ? Math.min(snap.last, snap.ask)
+              : snap.last;
+          if (active.stopLoss && slMark >= active.stopLoss) {
             hitPrice = active.stopLoss;
             reason = 'SL';
-          } else if (active.takeProfit && snap.last <= active.takeProfit) {
+          } else if (active.takeProfit && tpMark <= active.takeProfit) {
             hitPrice = active.takeProfit;
             reason = 'TP';
           }
         }
         if (hitPrice !== null && reason !== null) {
+          if (loadPaperSoundEnabled() && (reason === 'SL' || reason === 'TP')) {
+            playPaperTriggerSound(reason);
+          }
           const updated = cur.trades.map((t) =>
             t.id === active.id
               ? closeTradeRecord(
@@ -537,7 +581,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                 )
               : t
           );
-          onChangeManualState({ ...cur, trades: updated });
+          commitManualState({ ...cur, trades: updated });
         }
       }
     };
@@ -548,7 +592,59 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isLiveMode, activeSymbol, exchange, timeframe, dataset?.source, fullBars.length, closeTradeRecord, onChangeManualState]);
+  }, [isLiveMode, activeSymbol, exchange, timeframe, dataset?.source, fullBars.length, closeTradeRecord, commitManualState]);
+
+  // In live mode, also check post-entry bars (catches wicks between polls and non-CCXT / reference feeds)
+  useEffect(() => {
+    if (!isLiveMode || fullBars.length === 0) return;
+    const cur = stateRef.current;
+    const active = cur.trades.find((t) => t.isOpen && t.symbol === activeSymbol);
+    if (!active) return;
+    const postStart = fullBars.findIndex((b) => b.date > active.entryDate);
+    if (postStart !== -1) {
+      const updated = evaluateManualTradeOnBars(cur, postStart, fullBars.length - 1);
+      if (updated !== cur.trades) {
+        commitManualState({ ...cur, trades: updated });
+        return;
+      }
+    }
+    if (dataset?.source !== 'ccxt') {
+      const lastBar = fullBars[fullBars.length - 1];
+      if (!lastBar) return;
+      let hitPrice: number | null = null;
+      let reason: ManualTrade['reason'] | null = null;
+      if (active.direction === 'long') {
+        if (active.stopLoss && lastBar.close <= active.stopLoss) {
+          hitPrice = active.stopLoss;
+          reason = 'SL';
+        } else if (active.takeProfit && lastBar.close >= active.takeProfit) {
+          hitPrice = active.takeProfit;
+          reason = 'TP';
+        }
+      } else {
+        if (active.stopLoss && lastBar.close >= active.stopLoss) {
+          hitPrice = active.stopLoss;
+          reason = 'SL';
+        } else if (active.takeProfit && lastBar.close <= active.takeProfit) {
+          hitPrice = active.takeProfit;
+          reason = 'TP';
+        }
+      }
+      if (hitPrice !== null && reason !== null) {
+        if (loadPaperSoundEnabled() && (reason === 'SL' || reason === 'TP')) {
+          playPaperTriggerSound(reason);
+        }
+        commitManualState({
+          ...cur,
+          trades: cur.trades.map((t) =>
+            t.id === active.id
+              ? closeTradeRecord(cur, active, fullBars.length - 1, lastBar.date, hitPrice!, reason!)
+              : t
+          ),
+        });
+      }
+    }
+  }, [isLiveMode, fullBars, activeSymbol, dataset?.source, evaluateManualTradeOnBars, closeTradeRecord, commitManualState]);
 
   // Keyboard shortcuts: B = Long, S = Short, C = Close, Space = Play/Pause, Arrows = Step
   useEffect(() => {
@@ -588,9 +684,12 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
   const handleJumpDate = (dateStr: string) => {
     if (!dateStr || fullBars.length === 0) return;
     setPlaying(false);
+    const cur = stateRef.current;
     const i = fullBars.findIndex((b) => b.date.slice(0, 10) >= dateStr);
     const target = i === -1 ? fullBars.length : Math.max(minBarIdx, i + 1);
-    onChangeManualState({ ...manualState, barIndex: target });
+    const updatedTrades =
+      target > cur.barIndex ? evaluateManualTradeOnBars(cur, cur.barIndex, target - 1) : cur.trades;
+    commitManualState({ ...cur, barIndex: target, trades: updatedTrades });
   };
 
   const handleResetSession = () => {
@@ -720,11 +819,54 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
               }
               onUpdatePositionSlTp={(posId, stopLoss, takeProfit) => {
                 const cur = stateRef.current;
-                onChangeManualState({
+                let nextTrades = cur.trades.map((t) =>
+                  t.id === posId ? { ...t, stopLoss, takeProfit } : t
+                );
+                const edited = nextTrades.find((t) => t.id === posId && t.isOpen);
+                const px = isLiveMode ? (liveTicker?.last ?? currentBar?.close ?? 0) : (currentBar?.close ?? 0);
+                if (edited && px > 0 && currentBar) {
+                  let hitPrice: number | null = null;
+                  let reason: ManualTrade['reason'] | null = null;
+                  if (edited.direction === 'long') {
+                    const slMark =
+                      isLiveMode && liveTicker?.bid && liveTicker.bid > 0
+                        ? Math.min(px, liveTicker.bid)
+                        : px;
+                    if (edited.stopLoss && slMark <= edited.stopLoss) {
+                      hitPrice = edited.stopLoss;
+                      reason = 'SL';
+                    } else if (edited.takeProfit && px >= edited.takeProfit) {
+                      hitPrice = edited.takeProfit;
+                      reason = 'TP';
+                    }
+                  } else {
+                    const slMark =
+                      isLiveMode && liveTicker?.ask && liveTicker.ask > 0
+                        ? Math.max(px, liveTicker.ask)
+                        : px;
+                    if (edited.stopLoss && slMark >= edited.stopLoss) {
+                      hitPrice = edited.stopLoss;
+                      reason = 'SL';
+                    } else if (edited.takeProfit && px <= edited.takeProfit) {
+                      hitPrice = edited.takeProfit;
+                      reason = 'TP';
+                    }
+                  }
+                  if (hitPrice !== null && reason !== null) {
+                    if (loadPaperSoundEnabled() && (reason === 'SL' || reason === 'TP')) {
+                      playPaperTriggerSound(reason);
+                    }
+                    const barIdx = isLiveMode ? Math.max(0, fullBars.length - 1) : clampedIdx - 1;
+                    nextTrades = nextTrades.map((t) =>
+                      t.id === edited.id
+                        ? closeTradeRecord(cur, edited, barIdx, currentBar.date, hitPrice!, reason!)
+                        : t
+                    );
+                  }
+                }
+                commitManualState({
                   ...cur,
-                  trades: cur.trades.map((t) =>
-                    t.id === posId ? { ...t, stopLoss, takeProfit } : t
-                  ),
+                  trades: nextTrades,
                 });
               }}
               onClosePosition={() => handleClosePosition()}
@@ -812,7 +954,13 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                     value={clampedIdx}
                     onChange={(e) => {
                       setPlaying(false);
-                      onChangeManualState({ ...manualState, barIndex: Number(e.target.value) });
+                      const cur = stateRef.current;
+                      const target = Number(e.target.value);
+                      const updatedTrades =
+                        target > cur.barIndex
+                          ? evaluateManualTradeOnBars(cur, cur.barIndex, target - 1)
+                          : cur.trades;
+                      commitManualState({ ...cur, barIndex: target, trades: updatedTrades });
                     }}
                     aria-label="Paper trading replay scrubber"
                     className="w-28 sm:w-44 h-1 accent-[#2962ff] cursor-pointer"
@@ -988,7 +1136,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                       unrealizedPnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
                     }`}
                   >
-                    {formatSignedCurrency(unrealizedPnl, true)} ({formatPct(openPnlPct, 2, true)})
+                    {formatSignedCurrency(unrealizedPnl)} ({formatPct(openPnlPct, 2, true)})
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[10px] text-[#787b86]">
@@ -1001,7 +1149,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                   <div className="text-right">
                     Size:{' '}
                     <span className="text-[#131722] dark:text-[#d1d4dc]">
-                      {formatCurrency(openTrade.sizeUsd, true)}
+                      {formatCurrency(openTrade.sizeUsd)}
                     </span>
                   </div>
                   <div>
@@ -1029,7 +1177,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
             ) : (
               <div className="px-2 py-1.5 rounded bg-white/60 dark:bg-[#131722]/60 border border-[#e0e3eb]/70 dark:border-[#2a2e39]/70 text-[10px] text-[#787b86] flex items-center justify-between font-mono">
                 <span>No open position</span>
-                <span>Est: {formatCurrency(estOrderUsd, true)}</span>
+                <span>Est: {formatCurrency(estOrderUsd)}</span>
               </div>
             )}
           </div>
@@ -1183,13 +1331,13 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
             <div className="flex justify-between">
               <span className="text-[#787b86] font-sans">Equity</span>
               <span className="font-bold text-[#131722] dark:text-white">
-                {formatCurrency(currentEquity, true)}
+                {formatCurrency(currentEquity)}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-[#787b86] font-sans">Balance</span>
               <span className="text-[#131722] dark:text-[#d1d4dc]">
-                {formatCurrency(balance, true)}
+                {formatCurrency(balance)}
               </span>
             </div>
             <div className="flex justify-between">
@@ -1201,7 +1349,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                     : 'text-[#f23645] font-semibold'
                 }
               >
-                {formatSignedCurrency(stats.totalNet, true)} ({formatPct(stats.totalPct, 2, true)})
+                {formatSignedCurrency(stats.totalNet)} ({formatPct(stats.totalPct, 2, true)})
               </span>
             </div>
             <div className="flex justify-between">
@@ -1318,7 +1466,7 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                           livePnl >= 0 ? 'text-[#089981]' : 'text-[#f23645]'
                         }`}
                       >
-                        {formatSignedCurrency(livePnl, true)}
+                        {formatSignedCurrency(livePnl)}
                       </td>
                       <td className="py-1 px-2 text-[#787b86]">
                         {t.isOpen ? 'Active' : t.reason}
@@ -1329,9 +1477,10 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                           value={t.note}
                           onChange={(e) => {
                             const val = e.target.value;
-                            onChangeManualState({
-                              ...manualState,
-                              trades: manualState.trades.map((x) =>
+                            const cur = stateRef.current;
+                            commitManualState({
+                              ...cur,
+                              trades: cur.trades.map((x) =>
                                 x.id === t.id ? { ...x, note: val } : x
                               ),
                             });
@@ -1343,12 +1492,13 @@ export const ManualBacktestPane: React.FC<ManualBacktestPaneProps> = ({
                       <td className="py-1 px-2 text-right">
                         <button
                           type="button"
-                          onClick={() =>
-                            onChangeManualState({
-                              ...manualState,
-                              trades: manualState.trades.filter((x) => x.id !== t.id),
-                            })
-                          }
+                          onClick={() => {
+                            const cur = stateRef.current;
+                            commitManualState({
+                              ...cur,
+                              trades: cur.trades.filter((x) => x.id !== t.id),
+                            });
+                          }}
                           title="Delete trade record"
                           className="p-0.5 text-[#787b86] hover:text-[#f23645] cursor-pointer"
                         >

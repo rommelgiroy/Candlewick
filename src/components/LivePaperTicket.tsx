@@ -5,6 +5,8 @@ import {
   RotateCcw,
   Settings2,
   Square,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type {
@@ -43,6 +45,8 @@ interface LivePaperTicketProps {
   onClosePosition: (positionId: number) => void;
   onUpdatePositionSlTp: (positionId: number, stopLoss?: number, takeProfit?: number) => void;
   onResetAccount: (startingBalance: number, feePct: number) => void;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
   onClosePanel: () => void;
 }
 
@@ -58,6 +62,8 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
   onClosePosition,
   onUpdatePositionSlTp,
   onResetAccount,
+  soundEnabled = true,
+  onToggleSound,
   onClosePanel,
 }) => {
   const [orderType, setOrderType] = useState<LivePaperOrderType>('market');
@@ -182,6 +188,21 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-0.5 shrink-0">
+          {onToggleSound && (
+            <button
+              type="button"
+              onClick={onToggleSound}
+              title={soundEnabled ? 'Mute SL/TP hit sounds' : 'Unmute SL/TP hit sounds'}
+              aria-label={soundEnabled ? 'Mute SL/TP hit sounds' : 'Unmute SL/TP hit sounds'}
+              className={`p-1 rounded cursor-pointer ${
+                soundEnabled
+                  ? 'text-[#0fa981] hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629]'
+                  : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629]'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -462,7 +483,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           )}
 
           <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
-            <span>Est. {formatCurrency(effectiveOrderUsd, true)}</span>
+            <span>Est. {formatCurrency(effectiveOrderUsd)}</span>
             <span>Qty {estQty > 0 ? (estQty >= 1 ? estQty.toFixed(3) : estQty.toFixed(5)) : '0'}</span>
           </div>
 
@@ -492,7 +513,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           </div>
 
           <div className="flex items-center justify-between text-[10px] font-mono text-[#7a7a82]">
-            <span>Fee {formatCurrency(estFee, true)}</span>
+            <span>Fee {formatCurrency(estFee)}</span>
             {rrRatio !== null && <span>R:R 1:{rrRatio.toFixed(2)}</span>}
           </div>
 
@@ -520,7 +541,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                   activeUnrealized >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                 }`}
               >
-                {formatSignedCurrency(activeUnrealized, true)} ({formatPct(activeUnrealizedPct, 2, true)})
+                {formatSignedCurrency(activeUnrealized)} ({formatPct(activeUnrealizedPct, 2, true)})
               </span>
             </div>
 
@@ -529,7 +550,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 Entry <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatPaperPrice(activePos.entryPrice)}</strong>
               </span>
               <span className="text-right">
-                Size <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatCurrency(activePos.sizeUsd, true)}</strong>
+                Size <strong className="text-[#121212] dark:text-[#e4e4e7]">{formatCurrency(activePos.sizeUsd)}</strong>
               </span>
             </div>
 
@@ -542,6 +563,11 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                   value={editingSl}
                   placeholder="Off"
                   onChange={(e) => setEditingSl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
                   onBlur={() => {
                     const v = Number(editingSl);
                     onUpdatePositionSlTp(
@@ -561,6 +587,11 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                   value={editingTp}
                   placeholder="Off"
                   onChange={(e) => setEditingTp(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.currentTarget.blur();
+                    }
+                  }}
                   onBlur={() => {
                     const v = Number(editingTp);
                     onUpdatePositionSlTp(
@@ -593,12 +624,16 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
           <div className="flex justify-between">
             <span className="text-[#7a7a82] font-sans">Equity</span>
             <span className="font-bold text-[#121212] dark:text-white">
-              {formatCurrency(acctSummary.equity, true)}
+              {formatCurrency(acctSummary.equity)}
             </span>
           </div>
           <div className="flex justify-between">
+            <span className="text-[#7a7a82] font-sans">Balance</span>
+            <span>{formatCurrency(account.cashBalance)}</span>
+          </div>
+          <div className="flex justify-between">
             <span className="text-[#7a7a82] font-sans">Available</span>
-            <span>{formatCurrency(acctSummary.available, true)}</span>
+            <span>{formatCurrency(acctSummary.available)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-[#7a7a82] font-sans">Unrealized P&amp;L</span>
@@ -607,7 +642,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 acctSummary.unrealizedPnl >= 0 ? 'text-[#0fa981] font-semibold' : 'text-[#e53945] font-semibold'
               }
             >
-              {formatSignedCurrency(acctSummary.unrealizedPnl, true)}
+              {formatSignedCurrency(acctSummary.unrealizedPnl)}
             </span>
           </div>
           <div className="flex justify-between">
@@ -617,7 +652,7 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
                 acctSummary.realizedPnl >= 0 ? 'text-[#0fa981] font-semibold' : 'text-[#e53945] font-semibold'
               }
             >
-              {formatSignedCurrency(acctSummary.realizedPnl, true)}
+              {formatSignedCurrency(acctSummary.realizedPnl)}
             </span>
           </div>
           <div className="flex justify-between">

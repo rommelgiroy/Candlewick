@@ -399,6 +399,8 @@ async function createApp() {
           symbol: resolved,
           exchange: exchangeId,
           last: roundPrice(last),
+          bid: typeof t.bid === 'number' && Number.isFinite(t.bid) ? roundPrice(t.bid) : undefined,
+          ask: typeof t.ask === 'number' && Number.isFinite(t.ask) ? roundPrice(t.ask) : undefined,
           changePct:
             typeof t.percentage === 'number' && Number.isFinite(t.percentage)
               ? Number(t.percentage.toFixed(2))

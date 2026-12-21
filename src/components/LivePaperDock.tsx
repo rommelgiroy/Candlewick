@@ -126,18 +126,22 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums">
           <span>
             <span className="text-[#7a7a82] font-sans mr-1">Eq</span>
-            <strong>{formatCurrency(summary.equity, true)}</strong>
+            <strong>{formatCurrency(summary.equity)}</strong>
+          </span>
+          <span className="hidden sm:inline">
+            <span className="text-[#7a7a82] font-sans mr-1">Bal</span>
+            <strong>{formatCurrency(account.cashBalance)}</strong>
           </span>
           <span>
             <span className="text-[#7a7a82] font-sans mr-1">uPnL</span>
             <strong className={summary.unrealizedPnl >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
-              {formatSignedCurrency(summary.unrealizedPnl, true)}
+              {formatSignedCurrency(summary.unrealizedPnl)}
             </strong>
           </span>
           <span className="hidden md:inline">
             <span className="text-[#7a7a82] font-sans mr-1">rPnL</span>
             <strong className={summary.realizedPnl >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'}>
-              {formatSignedCurrency(summary.realizedPnl, true)}
+              {formatSignedCurrency(summary.realizedPnl)}
             </strong>
           </span>
           <span className="hidden lg:inline text-[#7a7a82]">
@@ -222,7 +226,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                       >
                         {pos.side}
                       </td>
-                      <td className="py-1.5 px-2 text-right">{formatCurrency(pos.sizeUsd, true)}</td>
+                      <td className="py-1.5 px-2 text-right">{formatCurrency(pos.sizeUsd)}</td>
                       <td className="py-1.5 px-2 text-right">{formatPaperPrice(pos.entryPrice)}</td>
                       <td className="py-1.5 px-2 text-right">{formatPaperPrice(mark)}</td>
                       <td className="py-1.5 px-2 text-right text-[10px]">
@@ -235,7 +239,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                           uPnl >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                         }`}
                       >
-                        {formatSignedCurrency(uPnl, true)} ({formatPct(uPct, 2, true)})
+                        {formatSignedCurrency(uPnl)} ({formatPct(uPct, 2, true)})
                       </td>
                       <td className="py-1.5 px-2">
                         <input
@@ -309,7 +313,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                       <td className="py-1.5 px-2 text-right text-[#7a7a82]">
                         {mark > 0 ? formatPaperPrice(mark) : '—'}
                       </td>
-                      <td className="py-1.5 px-2 text-right">{formatCurrency(ord.sizeUsd, true)}</td>
+                      <td className="py-1.5 px-2 text-right">{formatCurrency(ord.sizeUsd)}</td>
                       <td className="py-1.5 px-2 text-right text-[10px]">
                         <span className="text-[#e53945]">{ord.stopLoss ? formatPaperPrice(ord.stopLoss) : '—'}</span>
                         {' / '}
@@ -380,7 +384,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                         t.netPnl >= 0 ? 'text-[#0fa981]' : 'text-[#e53945]'
                       }`}
                     >
-                      {formatSignedCurrency(t.netPnl, true)} ({formatPct(t.returnPct, 2, true)})
+                      {formatSignedCurrency(t.netPnl)} ({formatPct(t.returnPct, 2, true)})
                     </td>
                     <td className="py-1.5 px-2 text-[#7a7a82]">{t.reason}</td>
                     <td className="py-1.5 px-2 text-[#7a7a82] whitespace-nowrap">{fmtTime(t.closedAt)}</td>

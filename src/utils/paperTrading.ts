@@ -9,6 +9,99 @@ import type {
 } from '../types/trading';
 
 const LIVE_PAPER_STORAGE_KEY = 'pinebench.live_paper.v1';
+const PAPER_SOUND_STORAGE_KEY = 'pinebench.paper_sound.v1';
+
+export function loadPaperSoundEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(PAPER_SOUND_STORAGE_KEY);
+    if (raw === null) return true;
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function savePaperSoundEnabled(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(PAPER_SOUND_STORAGE_KEY, String(enabled));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+let paperAudioCtx: AudioContext | null = null;
+
+function getPaperAudioCtx(): AudioContext | null {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!paperAudioCtx) paperAudioCtx = new AudioCtx();
+    return paperAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
+export function unlockPaperAudio(): void {
+  try {
+    const ctx = getPaperAudioCtx();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  } catch {
+    // ignore autoplay restriction
+  }
+}
+
+export function playPaperTriggerSound(reason: 'SL' | 'TP'): void {
+  try {
+    const ctx = getPaperAudioCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
+    if (reason === 'TP') {
+      // Bright ascending harmonic chime (C5 -> E5 -> G5)
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + idx * 0.085;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(0.09, t0 + 0.018);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.36);
+      });
+    } else {
+      // Distinct descending two-tone stop-loss alert (G4 -> D4)
+      const notes = [392.0, 293.66];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const t0 = now + idx * 0.12;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, t0);
+        gain.gain.setValueAtTime(0.0001, t0);
+        gain.gain.exponentialRampToValueAtTime(0.085, t0 + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(t0);
+        osc.stop(t0 + 0.32);
+      });
+    }
+  } catch {
+    // ignore Web Audio errors gracefully
+  }
+}
 
 export function createDefaultPaperAccount(startingBalance = 10000, feePct = 0.05): LivePaperAccount {
   const safeBal = Math.max(100, Number.isFinite(startingBalance) ? startingBalance : 10000);
@@ -341,32 +434,76 @@ export function placePaperLimitOrder(
   };
 }
 
+export interface PaperPriceTick {
+  price: number;
+  low?: number;
+  high?: number;
+  bid?: number;
+  ask?: number;
+  /** True when low/high are guaranteed to belong to bars revealed strictly after entry (e.g. replay step) */
+  barRangeAfterEntry?: boolean;
+  /** Bar start timestamp in ms; when >= pos.openedAt, bar low/high happened entirely after entry */
+  barStartMs?: number;
+}
+
+function normalizePriceTick(input: number | PaperPriceTick | undefined): PaperPriceTick | null {
+  if (typeof input === 'number') {
+    return Number.isFinite(input) && input > 0 ? { price: input } : null;
+  }
+  if (input && Number.isFinite(input.price) && input.price > 0) {
+    return input;
+  }
+  return null;
+}
+
 /**
  * Evaluate live prices against resting Limit orders and open positions' SL/TP.
  * Returns updated account plus human-readable fill/close event messages.
  */
 export function evaluatePaperTriggers(
   account: LivePaperAccount,
-  livePrices: Record<string, number>, // key = `${exchange}:${symbol}`
+  livePrices: Record<string, number | PaperPriceTick>, // key = `${exchange}:${symbol}`
   now = Date.now()
-): { account: LivePaperAccount; events: string[]; changed: boolean } {
+): { account: LivePaperAccount; events: string[]; changed: boolean; triggeredReasons: Array<'SL' | 'TP'> } {
   let working = account;
   let changed = false;
   const events: string[] = [];
+  const triggeredReasons: Array<'SL' | 'TP'> = [];
 
   // 1. Check pending limit orders
   if (working.pendingOrders.length > 0) {
     const remaining: LivePaperOrder[] = [];
     for (const ord of working.pendingOrders) {
       const key = `${ord.exchange}:${ord.symbol}`;
-      const price = livePrices[key];
-      if (!Number.isFinite(price) || price <= 0) {
+      const tick = normalizePriceTick(livePrices[key]);
+      if (!tick) {
         remaining.push(ord);
         continue;
       }
+      const canUseOrderBarRange = Boolean(
+        tick.barRangeAfterEntry ||
+          (typeof tick.barStartMs === 'number' && tick.barStartMs >= ord.createdAt)
+      );
+      const buyCheck =
+        typeof tick.ask === 'number' && tick.ask > 0
+          ? Math.min(tick.price, tick.ask)
+          : tick.price;
+      const sellCheck =
+        typeof tick.bid === 'number' && tick.bid > 0
+          ? Math.max(tick.price, tick.bid)
+          : tick.price;
+      const lowCheck =
+        canUseOrderBarRange && typeof tick.low === 'number' && tick.low > 0
+          ? Math.min(buyCheck, tick.low)
+          : buyCheck;
+      const highCheck =
+        canUseOrderBarRange && typeof tick.high === 'number' && tick.high > 0
+          ? Math.max(sellCheck, tick.high)
+          : sellCheck;
+
       const triggered =
-        (ord.side === 'long' && price <= ord.limitPrice) ||
-        (ord.side === 'short' && price >= ord.limitPrice);
+        (ord.side === 'long' && lowCheck <= ord.limitPrice) ||
+        (ord.side === 'short' && highCheck >= ord.limitPrice);
       if (!triggered) {
         remaining.push(ord);
         continue;
@@ -434,24 +571,63 @@ export function evaluatePaperTriggers(
   // 2. Check SL/TP on open positions
   for (const pos of [...working.positions]) {
     const key = `${pos.exchange}:${pos.symbol}`;
-    const price = livePrices[key];
-    if (!Number.isFinite(price) || price <= 0) continue;
+    const tick = normalizePriceTick(livePrices[key]);
+    if (!tick) continue;
+
+    const canUseBarRange = Boolean(
+      tick.barRangeAfterEntry ||
+        (typeof tick.barStartMs === 'number' && tick.barStartMs >= pos.openedAt)
+    );
 
     let hitReason: 'SL' | 'TP' | null = null;
-    let fillPrice = price;
+    let fillPrice = tick.price;
     if (pos.side === 'long') {
-      if (pos.stopLoss && price <= pos.stopLoss) {
+      const slMark =
+        typeof tick.bid === 'number' && tick.bid > 0
+          ? Math.min(tick.price, tick.bid)
+          : tick.price;
+      const slLow =
+        canUseBarRange && typeof tick.low === 'number' && tick.low > 0
+          ? Math.min(slMark, tick.low)
+          : slMark;
+      const tpHigh =
+        canUseBarRange && typeof tick.high === 'number' && tick.high > 0
+          ? Math.max(tick.price, tick.bid ?? 0, tick.high)
+          : Math.max(tick.price, tick.bid ?? 0);
+
+      if (typeof pos.stopLoss === 'number' && pos.stopLoss > 0 && slLow <= pos.stopLoss) {
         hitReason = 'SL';
         fillPrice = pos.stopLoss;
-      } else if (pos.takeProfit && price >= pos.takeProfit) {
+      } else if (
+        typeof pos.takeProfit === 'number' &&
+        pos.takeProfit > 0 &&
+        tpHigh >= pos.takeProfit
+      ) {
         hitReason = 'TP';
         fillPrice = pos.takeProfit;
       }
     } else {
-      if (pos.stopLoss && price >= pos.stopLoss) {
+      const slMark =
+        typeof tick.ask === 'number' && tick.ask > 0
+          ? Math.max(tick.price, tick.ask)
+          : tick.price;
+      const slHigh =
+        canUseBarRange && typeof tick.high === 'number' && tick.high > 0
+          ? Math.max(slMark, tick.high)
+          : slMark;
+      const tpLow =
+        canUseBarRange && typeof tick.low === 'number' && tick.low > 0
+          ? Math.min(tick.price, tick.ask && tick.ask > 0 ? tick.ask : tick.price, tick.low)
+          : Math.min(tick.price, tick.ask && tick.ask > 0 ? tick.ask : tick.price);
+
+      if (typeof pos.stopLoss === 'number' && pos.stopLoss > 0 && slHigh >= pos.stopLoss) {
         hitReason = 'SL';
         fillPrice = pos.stopLoss;
-      } else if (pos.takeProfit && price <= pos.takeProfit) {
+      } else if (
+        typeof pos.takeProfit === 'number' &&
+        pos.takeProfit > 0 &&
+        tpLow <= pos.takeProfit
+      ) {
         hitReason = 'TP';
         fillPrice = pos.takeProfit;
       }
@@ -462,6 +638,7 @@ export function evaluatePaperTriggers(
       if (res.closed) {
         working = res.account;
         changed = true;
+        triggeredReasons.push(hitReason);
         const sign = res.closed.netPnl >= 0 ? '+' : '';
         events.push(
           `${hitReason} hit on ${pos.symbol} (${pos.side.toUpperCase()}) @ ${formatPaperPrice(
@@ -472,5 +649,5 @@ export function evaluatePaperTriggers(
     }
   }
 
-  return { account: working, events, changed };
+  return { account: working, events, changed, triggeredReasons };
 }

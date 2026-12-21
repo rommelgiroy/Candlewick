@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -284,12 +284,26 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
     [savedWorkspaces, activeWorkspaceId]
   );
 
-  const updateActiveWorkspace = (updater: (ws: SavedWorkspace) => SavedWorkspace) => {
-    if (!activeWorkspaceId) return;
-    setSavedWorkspaces((prev) =>
-      prev.map((ws) => (ws.id === activeWorkspaceId ? { ...updater(ws), updatedAt: Date.now() } : ws))
-    );
-  };
+  const activeWorkspaceIdRef = useRef(activeWorkspaceId);
+  activeWorkspaceIdRef.current = activeWorkspaceId;
+
+  const updateActiveWorkspace = useCallback(
+    (updater: (ws: SavedWorkspace) => SavedWorkspace) => {
+      const targetId = activeWorkspaceIdRef.current;
+      if (!targetId) return;
+      setSavedWorkspaces((prev) =>
+        prev.map((ws) => (ws.id === targetId ? { ...updater(ws), updatedAt: Date.now() } : ws))
+      );
+    },
+    []
+  );
+
+  const handleChangeManualState = useCallback(
+    (nextManual: ManualBacktestState) => {
+      updateActiveWorkspace((ws) => ({ ...ws, manual: nextManual }));
+    },
+    [updateActiveWorkspace]
+  );
 
   const openCreateForm = (mode: 'auto' | 'manual') => {
     const stratName =
@@ -1081,7 +1095,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                               <span className="font-semibold text-[#121212] dark:text-[#e4e4e7]">
                                 {ws.manual.symbol || ws.pairs[0]}
                               </span>
-                              <span>Bal {formatCurrency(ws.manual.initialCapital, true)}</span>
+                              <span>Bal {formatCurrency(ws.manual.initialCapital + totalNet)}</span>
                               <span>
                                 {ws.manual.trades.length} trade
                                 {ws.manual.trades.length === 1 ? '' : 's'}
@@ -1094,7 +1108,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
                                       : 'text-[#e53945] font-semibold'
                                   }
                                 >
-                                  {formatSignedCurrency(totalNet, true)} ({winRate.toFixed(0)}%)
+                                  {formatSignedCurrency(totalNet)} ({winRate.toFixed(0)}%)
                                 </span>
                               )}
                             </div>
@@ -1376,9 +1390,7 @@ export const PairWorkspace: React.FC<PairWorkspaceProps> = ({
           }
           isDark={isDark}
           manualState={activeWorkspace.manual}
-          onChangeManualState={(nextManual) =>
-            updateActiveWorkspace((ws) => ({ ...ws, manual: nextManual }))
-          }
+          onChangeManualState={handleChangeManualState}
         />
       ) : (
         <>

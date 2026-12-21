@@ -2864,14 +2864,6 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           kind: drag.kind === 'position-sl' ? 'sl' : 'tp',
           price: rounded,
         };
-        const posObj = dataRef.current.positionOverlay;
-        if (posObj) {
-          dataRef.current.onUpdatePositionSlTp?.(
-            drag.posId,
-            drag.kind === 'position-sl' ? rounded : posObj.stopLoss,
-            drag.kind === 'position-tp' ? rounded : posObj.takeProfit
-          );
-        }
         setCursorCss('ns-resize');
         scheduleRender();
       }

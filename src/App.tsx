@@ -155,9 +155,14 @@ import {
   getExitPrice,
   getFillPrice,
   loadLivePaperAccount,
+  loadPaperSoundEnabled,
   openPaperMarketOrder,
   placePaperLimitOrder,
+  playPaperTriggerSound,
   saveLivePaperAccount,
+  savePaperSoundEnabled,
+  unlockPaperAudio,
+  type PaperPriceTick,
 } from './utils/paperTrading';
 
 type StudioLayout = 'dock' | 'split' | 'chart' | 'editor';
@@ -389,6 +394,9 @@ export default function App() {
   const [paperAccount, setPaperAccount] = useState<LivePaperAccount>(() => loadLivePaperAccount());
   const paperAccountRef = useRef(paperAccount);
   paperAccountRef.current = paperAccount;
+  const [paperSoundEnabled, setPaperSoundEnabled] = useState<boolean>(() => loadPaperSoundEnabled());
+  const paperSoundEnabledRef = useRef(paperSoundEnabled);
+  paperSoundEnabledRef.current = paperSoundEnabled;
 
   // Timeframe dropdown state
   const [showTimeframeMenu, setShowTimeframeMenu] = useState(false);
@@ -600,6 +608,34 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const applyPaperAccountUpdate = useCallback(
+    (updater: (prev: LivePaperAccount) => LivePaperAccount) => {
+      const next = updater(paperAccountRef.current);
+      paperAccountRef.current = next;
+      setPaperAccount(next);
+      return next;
+    },
+    []
+  );
+
+  const runPaperTriggerCheck = useCallback(
+    (livePrices: Record<string, number | PaperPriceTick>) => {
+      const check = evaluatePaperTriggers(paperAccountRef.current, livePrices);
+      if (check.changed) {
+        paperAccountRef.current = check.account;
+        setPaperAccount(check.account);
+        if (check.events.length > 0) {
+          showToast('success', check.events[0]);
+        }
+        if (paperSoundEnabledRef.current && check.triggeredReasons.length > 0) {
+          playPaperTriggerSound(check.triggeredReasons[0]);
+        }
+      }
+      return check;
+    },
+    [showToast]
+  );
+
   // Load historical market data via CCXT (crypto pairs) or Yahoo (equities) with fallback
   const loadSymbol = useCallback(
     async (
@@ -687,16 +723,17 @@ export default function App() {
       setActiveTicker(snap);
       setLiveTick({ price: snap.last, direction, seq: tickSeqRef.current });
 
-      // Check resting limit orders & SL/TP triggers against live price tick
-      const liveMap: Record<string, number> = { [`${exchange}:${snap.symbol}`]: snap.last };
-      const triggerCheck = evaluatePaperTriggers(paperAccountRef.current, liveMap);
-      if (triggerCheck.changed) {
-        paperAccountRef.current = triggerCheck.account;
-        setPaperAccount(triggerCheck.account);
-        if (triggerCheck.events.length > 0) {
-          showToast('success', triggerCheck.events[0]);
-        }
-      }
+      // Check resting limit orders & SL/TP triggers against live price tick (last + bid/ask)
+      const tickPayload: PaperPriceTick = {
+        price: snap.last,
+        bid: snap.bid,
+        ask: snap.ask,
+      };
+      const liveMap: Record<string, PaperPriceTick> = {
+        [`${exchange}:${snap.symbol}`]: tickPayload,
+        [`${exchange}:${dataset.symbol}`]: tickPayload,
+      };
+      runPaperTriggerCheck(liveMap);
 
       const tickSec = Math.floor(snap.timestamp / 1000);
       const bucketSec = Math.floor(tickSec / tfSec) * tfSec;
@@ -763,7 +800,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [liveTickEnabled, replayActive, isHistoricalWindow, dataset.source, dataset.symbol, dataset.interval, exchange, range]);
+  }, [liveTickEnabled, replayActive, isHistoricalWindow, dataset.source, dataset.symbol, dataset.interval, exchange, range, runPaperTriggerCheck]);
 
   // Periodic live watchlist batch tickers for crypto pairs
   useEffect(() => {
@@ -802,25 +839,26 @@ export default function App() {
 
     let cancelled = false;
     const pollExtra = async () => {
-      const updates: Record<string, number> = {};
+      const updates: Record<string, PaperPriceTick> = {};
       for (const [exId, symSet] of tracked.entries()) {
         const batch = await fetchCcxtWatchlistTickers(exId, Array.from(symSet));
         for (const [sym, snap] of Object.entries(batch)) {
           if (snap && Number.isFinite(snap.last) && snap.last > 0) {
-            updates[`${exId}:${sym}`] = snap.last;
+            updates[`${exId}:${sym}`] = {
+              price: snap.last,
+              bid: snap.bid,
+              ask: snap.ask,
+            };
           }
         }
       }
       if (cancelled || Object.keys(updates).length === 0) return;
-      setExtraPaperPrices((prev) => ({ ...prev, ...updates }));
-      const check = evaluatePaperTriggers(paperAccountRef.current, updates);
-      if (check.changed) {
-        paperAccountRef.current = check.account;
-        setPaperAccount(check.account);
-        if (check.events.length > 0) {
-          showToast('success', check.events[0]);
-        }
+      const flatPrices: Record<string, number> = {};
+      for (const [k, v] of Object.entries(updates)) {
+        flatPrices[k] = v.price;
       }
+      setExtraPaperPrices((prev) => ({ ...prev, ...flatPrices }));
+      runPaperTriggerCheck(updates);
     };
 
     void pollExtra();
@@ -829,7 +867,32 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [paperAccount.positions, paperAccount.pendingOrders, dataset.symbol, exchange, showToast]);
+  }, [paperAccount.positions, paperAccount.pendingOrders, dataset.symbol, exchange, runPaperTriggerCheck]);
+
+  // Evaluate SL/TP & limit orders against active dataset bars (catches non-CCXT assets, paused live ticks, and post-entry candle wicks after OHLCV sync)
+  useEffect(() => {
+    if (replayActive || isHistoricalWindow || dataset.bars.length === 0) return;
+    const acct = paperAccountRef.current;
+    const hasMatch =
+      acct.positions.some((p) => p.symbol === dataset.symbol && p.exchange === exchange) ||
+      acct.pendingOrders.some((o) => o.symbol === dataset.symbol && o.exchange === exchange);
+    if (!hasMatch) return;
+
+    const tailStart = Math.max(0, dataset.bars.length - 2);
+    for (let i = tailStart; i < dataset.bars.length; i++) {
+      const b = dataset.bars[i];
+      if (!b || !Number.isFinite(b.close) || b.close <= 0) continue;
+      const key = `${exchange}:${dataset.symbol}`;
+      runPaperTriggerCheck({
+        [key]: {
+          price: b.close,
+          low: b.low,
+          high: b.high,
+          barStartMs: b.time * 1000,
+        },
+      });
+    }
+  }, [dataset.bars, dataset.symbol, exchange, replayActive, isHistoricalWindow, runPaperTriggerCheck]);
 
   const availableStartDate = dataset.bars.length > 0 ? dataset.bars[0].date.slice(0, 10) : '';
   const availableEndDate =
@@ -856,6 +919,34 @@ export default function App() {
     const clamped = Math.max(replayMinIdx, Math.min(backtestRangeBars.length, replayIndex));
     return backtestRangeBars.slice(0, clamped);
   }, [backtestRangeBars, replayActive, replayIndex, replayMinIdx]);
+
+  // Evaluate SL/TP & limit orders when stepping forward during Bar Replay
+  const prevReplayIdxRef = useRef<number>(replayIndex);
+  useEffect(() => {
+    if (!replayActive) {
+      prevReplayIdxRef.current = replayIndex;
+      return;
+    }
+    const prevIdx = prevReplayIdxRef.current;
+    prevReplayIdxRef.current = replayIndex;
+    if (replayIndex <= prevIdx || backtestRangeBars.length === 0) return;
+
+    const from = Math.max(0, prevIdx);
+    const to = Math.min(backtestRangeBars.length, replayIndex);
+    const key = `${exchange}:${dataset.symbol}`;
+    for (let i = from; i < to; i++) {
+      const b = backtestRangeBars[i];
+      if (!b) continue;
+      runPaperTriggerCheck({
+        [key]: {
+          price: b.close,
+          low: b.low,
+          high: b.high,
+          barRangeAfterEntry: true,
+        },
+      });
+    }
+  }, [replayActive, replayIndex, backtestRangeBars, dataset.symbol, exchange, runPaperTriggerCheck]);
 
   // Execute Pine Script backtest on visible bars
   const backtestResult: BacktestResult = useMemo(() => {
@@ -884,15 +975,37 @@ export default function App() {
   );
 
   const handleUpdatePaperPositionSlTp = useCallback(
-    (positionId: number, stopLoss?: number, takeProfit?: number) => {
-      setPaperAccount((prev) => ({
+    (positionId: number, stopLoss?: number, takeProfit?: number): boolean => {
+      unlockPaperAudio();
+      const next = applyPaperAccountUpdate((prev) => ({
         ...prev,
         positions: prev.positions.map((p) =>
           p.id === positionId ? { ...p, stopLoss, takeProfit } : p
         ),
       }));
+      const pos = next.positions.find((p) => p.id === positionId);
+      if (pos) {
+        const isCurrent = pos.symbol === dataset.symbol && pos.exchange === exchange;
+        const barPx = dataset.bars.length > 0 ? dataset.bars[dataset.bars.length - 1].close : 0;
+        const curPx = isCurrent
+          ? activeTicker?.last && activeTicker.last > 0
+            ? activeTicker.last
+            : barPx
+          : 0;
+        if (curPx > 0) {
+          const check = runPaperTriggerCheck({
+            [`${pos.exchange}:${pos.symbol}`]: {
+              price: curPx,
+              bid: isCurrent ? activeTicker?.bid : undefined,
+              ask: isCurrent ? activeTicker?.ask : undefined,
+            },
+          });
+          return check.changed;
+        }
+      }
+      return false;
     },
-    []
+    [applyPaperAccountUpdate, runPaperTriggerCheck, dataset.symbol, dataset.bars, exchange, activeTicker]
   );
 
   const mergedHlines = useMemo(
@@ -942,6 +1055,7 @@ export default function App() {
       stopLoss?: number;
       takeProfit?: number;
     }) => {
+      unlockPaperAudio();
       if (opts.orderType === 'limit') {
         const res = placePaperLimitOrder(paperAccountRef.current, {
           symbol: dataset.symbol,
@@ -1750,7 +1864,7 @@ export default function App() {
       if (shouldPlaySound) playAlertChime();
       const first = triggeredLogs[0];
       showToast('info', `Alert: ${first.message}`);
-      maybeSendBrowserNotification(`PineBench Alert · ${first.symbol}`, first.message);
+      maybeSendBrowserNotification(`Candlewick Alert · ${first.symbol}`, first.message);
     }
   }, [dataset.symbol, visibleBars, mergedPlots, symbolDrawings, liveTick?.seq, liveTick?.price, showToast]);
 
@@ -2428,7 +2542,7 @@ export default function App() {
       {/* Row 1: Browser-Style Multi-Chart Tab Bar */}
       <div className="h-10 px-2.5 border-b border-[#e4e4e7] dark:border-[#242427] bg-white dark:bg-[#141416] flex items-center justify-between gap-3 shrink-0 select-none">
         <div className="flex items-center gap-2 min-w-0 overflow-x-auto no-scrollbar">
-          {/* Minimal geometric brand mark + PineBench wordmark */}
+          {/* Minimal geometric brand mark + Candlewick wordmark */}
           <div className="flex items-center gap-2 pr-2 shrink-0">
             <span className="w-5 h-5 rounded-md bg-[#111113] dark:bg-white flex items-center justify-center shrink-0">
               <svg viewBox="0 0 16 16" className="w-3 h-3 text-white dark:text-[#121212]" fill="currentColor" aria-hidden="true">
@@ -2437,7 +2551,7 @@ export default function App() {
             </span>
             <span className="text-[#a1a1aa] dark:text-[#3f3f46] text-xs" aria-hidden="true">/</span>
             <span className="text-sm font-semibold tracking-tight text-[#111113] dark:text-white whitespace-nowrap">
-              PineBench
+              Candlewick
             </span>
           </div>
 
@@ -3295,14 +3409,14 @@ export default function App() {
                           onClosePosition={handleCloseLivePaperPosition}
                           onCloseAllPositions={handleCloseAllLivePaperPositions}
                           onCancelOrder={(orderId) => {
-                            setPaperAccount((prev) => ({
+                            applyPaperAccountUpdate((prev) => ({
                               ...prev,
                               pendingOrders: prev.pendingOrders.filter((o) => o.id !== orderId),
                             }));
                             showToast('info', 'Canceled limit order');
                           }}
                           onUpdatePositionNote={(positionId, note) =>
-                            setPaperAccount((prev) => ({
+                            applyPaperAccountUpdate((prev) => ({
                               ...prev,
                               positions: prev.positions.map((p) =>
                                 p.id === positionId ? { ...p, note } : p
@@ -3310,7 +3424,7 @@ export default function App() {
                             }))
                           }
                           onUpdateTradeNote={(tradeId, note) =>
-                            setPaperAccount((prev) => ({
+                            applyPaperAccountUpdate((prev) => ({
                               ...prev,
                               closedTrades: prev.closedTrades.map((t) =>
                                 t.id === tradeId ? { ...t, note } : t
@@ -3318,7 +3432,7 @@ export default function App() {
                             }))
                           }
                           onDeleteTrade={(tradeId) =>
-                            setPaperAccount((prev) => ({
+                            applyPaperAccountUpdate((prev) => ({
                               ...prev,
                               closedTrades: prev.closedTrades.filter((t) => t.id !== tradeId),
                             }))
@@ -3382,19 +3496,27 @@ export default function App() {
             onPlaceOrder={handlePlaceLivePaperOrder}
             onClosePosition={handleCloseLivePaperPosition}
             onUpdatePositionSlTp={(positionId, stopLoss, takeProfit) => {
-              setPaperAccount((prev) => ({
-                ...prev,
-                positions: prev.positions.map((p) =>
-                  p.id === positionId ? { ...p, stopLoss, takeProfit } : p
-                ),
-              }));
-              showToast('info', 'Updated SL / TP levels');
+              const triggered = handleUpdatePaperPositionSlTp(positionId, stopLoss, takeProfit);
+              if (!triggered) {
+                showToast('info', 'Updated SL / TP levels');
+              }
             }}
             onResetAccount={(startingBalance, feePct) => {
               const fresh = createDefaultPaperAccount(startingBalance, feePct);
               paperAccountRef.current = fresh;
               setPaperAccount(fresh);
               showToast('info', `Paper account reset to $${fresh.startingBalance.toLocaleString()}`);
+            }}
+            soundEnabled={paperSoundEnabled}
+            onToggleSound={() => {
+              const next = !paperSoundEnabledRef.current;
+              paperSoundEnabledRef.current = next;
+              setPaperSoundEnabled(next);
+              savePaperSoundEnabled(next);
+              if (next) {
+                unlockPaperAudio();
+                playPaperTriggerSound('TP');
+              }
             }}
             onClosePanel={() => setShowPaperTicket(false)}
           />
