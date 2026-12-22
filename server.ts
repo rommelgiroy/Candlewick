@@ -4,6 +4,18 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import ccxt, { type Exchange } from 'ccxt';
+import { createRequire } from 'module';
+
+const require = createRequire(import.meta.url);
+interface UpstreamWs {
+  readyState: number;
+  send(data: string): void;
+  close(): void;
+  on(event: 'open' | 'close', cb: () => void): void;
+  on(event: 'message', cb: (data: Buffer | string) => void): void;
+  on(event: 'error', cb: (err: Error) => void): void;
+}
+const WsCtor = require('ws') as new (url: string) => UpstreamWs;
 
 dotenv.config();
 
@@ -54,10 +66,50 @@ interface TickerPayload {
   timestamp: number;
 }
 
+interface OrderBookLevel {
+  price: number;
+  size: number;
+  total: number;
+}
+
+interface OrderBookPayload {
+  symbol: string;
+  exchange: string;
+  timestamp: number;
+  bestBid: number | null;
+  bestAsk: number | null;
+  midPrice: number | null;
+  spread: number | null;
+  spreadPct: number | null;
+  bidVolume: number;
+  askVolume: number;
+  imbalancePct: number;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+}
+
+interface MarketTradeItem {
+  id: string;
+  timestamp: number;
+  price: number;
+  amount: number;
+  notional: number;
+  side: 'buy' | 'sell';
+}
+
+interface MarketTradesPayload {
+  symbol: string;
+  exchange: string;
+  timestamp: number;
+  trades: MarketTradeItem[];
+}
+
 const marketCache = new Map<string, CacheEntry<DatasetPayload>>();
 const ccxtOhlcvCache = new Map<string, CacheEntry<DatasetPayload>>();
 const ccxtTickerCache = new Map<string, CacheEntry<TickerPayload>>();
 const ccxtBatchTickerCache = new Map<string, CacheEntry<Record<string, TickerPayload>>>();
+const ccxtOrderBookCache = new Map<string, CacheEntry<OrderBookPayload>>();
+const ccxtTradesCache = new Map<string, CacheEntry<MarketTradesPayload>>();
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 const SYMBOL_REGEX = /^[A-Z0-9.\-=^]{1,12}$/;
@@ -420,6 +472,775 @@ async function createApp() {
       const msg = err instanceof Error ? err.message : 'Batch ticker fetch failed.';
       res.status(502).json({ error: `CCXT (${exchangeId}): ${msg.slice(0, 140)}` });
     }
+  });
+
+  // CCXT live Level-2 order book endpoint (short-TTL cached)
+  app.get('/api/ccxt/orderbook', async (req, res) => {
+    const exchangeId = String(req.query.exchange ?? 'binance').trim().toLowerCase();
+    const rawSymbol = String(req.query.symbol ?? 'BTC/USDT').trim().toUpperCase();
+    const limitParam = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(limitParam) ? Math.max(10, Math.min(100, Math.round(limitParam))) : 50;
+
+    if (!ALLOWED_CCXT_EXCHANGES.has(exchangeId)) {
+      res.status(400).json({ error: `Unsupported exchange "${exchangeId}".` });
+      return;
+    }
+    if (!CRYPTO_PAIR_REGEX.test(rawSymbol)) {
+      res.status(400).json({ error: 'Invalid crypto pair format (expected e.g. BTC/USDT).' });
+      return;
+    }
+
+    const cacheKey = `${exchangeId}:${rawSymbol}:${limit}`;
+    const cached = ccxtOrderBookCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    try {
+      const ex = getCcxtExchange(exchangeId);
+      const resolvedSymbol = await resolveCcxtSymbol(ex, rawSymbol);
+      const book = await ex.fetchOrderBook(resolvedSymbol, limit);
+
+      const cleanBids: Array<[number, number]> = [];
+      for (const row of book.bids ?? []) {
+        const price = Number(row[0]);
+        const size = Number(row[1]);
+        if (Number.isFinite(price) && price > 0 && Number.isFinite(size) && size > 0) {
+          cleanBids.push([price, size]);
+        }
+      }
+      cleanBids.sort((a, b) => b[0] - a[0]);
+
+      const cleanAsks: Array<[number, number]> = [];
+      for (const row of book.asks ?? []) {
+        const price = Number(row[0]);
+        const size = Number(row[1]);
+        if (Number.isFinite(price) && price > 0 && Number.isFinite(size) && size > 0) {
+          cleanAsks.push([price, size]);
+        }
+      }
+      cleanAsks.sort((a, b) => a[0] - b[0]);
+
+      let bidTotal = 0;
+      const bids: OrderBookLevel[] = cleanBids.slice(0, limit).map(([price, size]) => {
+        bidTotal += size;
+        return {
+          price,
+          size,
+          total: bidTotal,
+        };
+      });
+
+      let askTotal = 0;
+      const asks: OrderBookLevel[] = cleanAsks.slice(0, limit).map(([price, size]) => {
+        askTotal += size;
+        return {
+          price,
+          size,
+          total: askTotal,
+        };
+      });
+
+      const bestBid = bids.length > 0 ? bids[0].price : null;
+      const bestAsk = asks.length > 0 ? asks[0].price : null;
+      const midPrice =
+        bestBid !== null && bestAsk !== null ? (bestBid + bestAsk) / 2 : bestBid ?? bestAsk;
+      const spread =
+        bestBid !== null && bestAsk !== null && bestAsk >= bestBid ? bestAsk - bestBid : null;
+      const spreadPct =
+        spread !== null && midPrice && midPrice > 0 ? (spread / midPrice) * 100 : null;
+      const totalVol = bidTotal + askTotal;
+      const imbalancePct = totalVol > 0 ? (bidTotal / totalVol) * 100 : 50;
+
+      const payload: OrderBookPayload = {
+        symbol: resolvedSymbol,
+        exchange: exchangeId,
+        timestamp:
+          typeof book.timestamp === 'number' && Number.isFinite(book.timestamp)
+            ? book.timestamp
+            : Date.now(),
+        bestBid,
+        bestAsk,
+        midPrice,
+        spread,
+        spreadPct,
+        bidVolume: bidTotal,
+        askVolume: askTotal,
+        imbalancePct,
+        bids,
+        asks,
+      };
+
+      setBoundedCache(ccxtOrderBookCache, cacheKey, 800, payload, 60);
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Order book fetch failed.';
+      res.status(502).json({ error: `CCXT (${exchangeId}): ${msg.slice(0, 140)}` });
+    }
+  });
+
+  // CCXT live recent trades tape endpoint (short-TTL cached)
+  app.get('/api/ccxt/trades', async (req, res) => {
+    const exchangeId = String(req.query.exchange ?? 'binance').trim().toLowerCase();
+    const rawSymbol = String(req.query.symbol ?? 'BTC/USDT').trim().toUpperCase();
+    const limitParam = Number(req.query.limit ?? 60);
+    const limit = Number.isFinite(limitParam) ? Math.max(10, Math.min(100, Math.round(limitParam))) : 60;
+
+    if (!ALLOWED_CCXT_EXCHANGES.has(exchangeId)) {
+      res.status(400).json({ error: `Unsupported exchange "${exchangeId}".` });
+      return;
+    }
+    if (!CRYPTO_PAIR_REGEX.test(rawSymbol)) {
+      res.status(400).json({ error: 'Invalid crypto pair format (expected e.g. BTC/USDT).' });
+      return;
+    }
+
+    const cacheKey = `${exchangeId}:${rawSymbol}:${limit}`;
+    const cached = ccxtTradesCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.json(cached.payload);
+      return;
+    }
+
+    try {
+      const ex = getCcxtExchange(exchangeId);
+      const resolvedSymbol = await resolveCcxtSymbol(ex, rawSymbol);
+      const rawTrades = await ex.fetchTrades(resolvedSymbol, undefined, limit);
+
+      const trades: MarketTradeItem[] = [];
+      let prevPrice: number | null = null;
+      for (const tr of rawTrades) {
+        const price = Number(tr.price);
+        const amount = Number(tr.amount);
+        const ts =
+          typeof tr.timestamp === 'number' && Number.isFinite(tr.timestamp)
+            ? tr.timestamp
+            : Date.now();
+        if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(amount) || amount <= 0) {
+          continue;
+        }
+        let side: 'buy' | 'sell' = 'buy';
+        if (tr.side === 'buy' || tr.side === 'sell') {
+          side = tr.side;
+        } else if (prevPrice !== null && price < prevPrice) {
+          side = 'sell';
+        }
+        prevPrice = price;
+        trades.push({
+          id: String(tr.id ?? `${ts}-${price}-${amount}-${trades.length}`),
+          timestamp: ts,
+          price,
+          amount,
+          notional: price * amount,
+          side,
+        });
+      }
+
+      trades.sort((a, b) => b.timestamp - a.timestamp);
+
+      const payload: MarketTradesPayload = {
+        symbol: resolvedSymbol,
+        exchange: exchangeId,
+        timestamp: Date.now(),
+        trades: trades.slice(0, limit),
+      };
+
+      setBoundedCache(ccxtTradesCache, cacheKey, 800, payload, 60);
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Recent trades fetch failed.';
+      res.status(502).json({ error: `CCXT (${exchangeId}): ${msg.slice(0, 140)}` });
+    }
+  });
+
+  // Helper to normalize raw bids/asks into OrderBookPayload
+  function buildOrderBookPayload(
+    symbol: string,
+    exchangeId: string,
+    rawBids: Array<[number | string, number | string]>,
+    rawAsks: Array<[number | string, number | string]>,
+    limit = 60,
+    timestamp = Date.now()
+  ): OrderBookPayload {
+    const cleanBids: Array<[number, number]> = [];
+    for (const row of rawBids) {
+      const p = Number(row[0]);
+      const s = Number(row[1]);
+      if (Number.isFinite(p) && p > 0 && Number.isFinite(s) && s > 0) cleanBids.push([p, s]);
+    }
+    cleanBids.sort((a, b) => b[0] - a[0]);
+
+    const cleanAsks: Array<[number, number]> = [];
+    for (const row of rawAsks) {
+      const p = Number(row[0]);
+      const s = Number(row[1]);
+      if (Number.isFinite(p) && p > 0 && Number.isFinite(s) && s > 0) cleanAsks.push([p, s]);
+    }
+    cleanAsks.sort((a, b) => a[0] - b[0]);
+
+    let bidTotal = 0;
+    const bids: OrderBookLevel[] = cleanBids.slice(0, limit).map(([price, size]) => {
+      bidTotal += size;
+      return { price, size, total: bidTotal };
+    });
+
+    let askTotal = 0;
+    const asks: OrderBookLevel[] = cleanAsks.slice(0, limit).map(([price, size]) => {
+      askTotal += size;
+      return { price, size, total: askTotal };
+    });
+
+    const bestBid = bids.length > 0 ? bids[0].price : null;
+    const bestAsk = asks.length > 0 ? asks[0].price : null;
+    const midPrice =
+      bestBid !== null && bestAsk !== null ? (bestBid + bestAsk) / 2 : bestBid ?? bestAsk;
+    const spread =
+      bestBid !== null && bestAsk !== null && bestAsk >= bestBid ? bestAsk - bestBid : null;
+    const spreadPct =
+      spread !== null && midPrice && midPrice > 0 ? (spread / midPrice) * 100 : null;
+    const totalVol = bidTotal + askTotal;
+    const imbalancePct = totalVol > 0 ? (bidTotal / totalVol) * 100 : 50;
+
+    return {
+      symbol,
+      exchange: exchangeId,
+      timestamp,
+      bestBid,
+      bestAsk,
+      midPrice,
+      spread,
+      spreadPct,
+      bidVolume: bidTotal,
+      askVolume: askTotal,
+      imbalancePct,
+      bids,
+      asks,
+    };
+  }
+
+  // Real-time SSE DOM stream: native 100ms exchange WS (Binance / Bybit / OKX) with automatic CCXT fallback
+  interface DomStreamHub {
+    clients: Set<express.Response>;
+    lastBook: OrderBookPayload | null;
+    lastTrades: MarketTradeItem[];
+    seenIds: Set<string>;
+    ws: UpstreamWs | null;
+    pollTimer: NodeJS.Timeout | null;
+    wsWatchdog: NodeJS.Timeout | null;
+    heartbeat: NodeJS.Timeout | null;
+    usingFallback: boolean;
+    closed: boolean;
+    bybitBids: Map<string, number>;
+    bybitAsks: Map<string, number>;
+    wsPingTimer: NodeJS.Timeout | null;
+  }
+
+  const domHubs = new Map<string, DomStreamHub>();
+
+  function broadcastSse(hub: DomStreamHub, event: string, data: unknown) {
+    if (hub.clients.size === 0) return;
+    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of hub.clients) {
+      try {
+        client.write(frame);
+      } catch {
+        hub.clients.delete(client);
+      }
+    }
+  }
+
+  function destroyHub(key: string, hub: DomStreamHub) {
+    hub.closed = true;
+    if (hub.ws) {
+      try {
+        hub.ws.close();
+      } catch {
+        // ignore
+      }
+      hub.ws = null;
+    }
+    if (hub.pollTimer) clearTimeout(hub.pollTimer);
+    if (hub.wsWatchdog) clearTimeout(hub.wsWatchdog);
+    if (hub.heartbeat) clearInterval(hub.heartbeat);
+    if (hub.wsPingTimer) clearInterval(hub.wsPingTimer);
+    hub.pollTimer = null;
+    hub.wsWatchdog = null;
+    hub.heartbeat = null;
+    hub.wsPingTimer = null;
+    domHubs.delete(key);
+  }
+
+  function startDomFallbackPoll(hub: DomStreamHub, exchangeId: string, rawSymbol: string) {
+    if (hub.closed || hub.usingFallback) return;
+    hub.usingFallback = true;
+    if (hub.ws) {
+      try {
+        hub.ws.close();
+      } catch {
+        // ignore
+      }
+      hub.ws = null;
+    }
+    if (hub.wsPingTimer) {
+      clearInterval(hub.wsPingTimer);
+      hub.wsPingTimer = null;
+    }
+
+    const runLoop = async () => {
+      if (hub.closed || hub.clients.size === 0) return;
+      try {
+        const ex = getCcxtExchange(exchangeId);
+        const resolved = await resolveCcxtSymbol(ex, rawSymbol);
+        const [rawBook, rawTrades] = await Promise.all([
+          ex.fetchOrderBook(resolved, 60),
+          ex.fetchTrades(resolved, undefined, 80),
+        ]);
+        if (hub.closed) return;
+
+        const bookPayload = buildOrderBookPayload(
+          resolved,
+          exchangeId,
+          rawBook.bids as Array<[number, number]>,
+          rawBook.asks as Array<[number, number]>,
+          60,
+          typeof rawBook.timestamp === 'number' ? rawBook.timestamp : Date.now()
+        );
+        hub.lastBook = bookPayload;
+        broadcastSse(hub, 'book', bookPayload);
+
+        const fresh: MarketTradeItem[] = [];
+        for (const tr of rawTrades) {
+          const price = Number(tr.price);
+          const amount = Number(tr.amount);
+          const ts = typeof tr.timestamp === 'number' ? tr.timestamp : Date.now();
+          if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(amount) || amount <= 0) continue;
+          const id = String(tr.id ?? `${ts}-${price}-${amount}`);
+          if (hub.seenIds.has(id)) continue;
+          hub.seenIds.add(id);
+          fresh.push({
+            id,
+            timestamp: ts,
+            price,
+            amount,
+            notional: price * amount,
+            side: tr.side === 'sell' ? 'sell' : 'buy',
+          });
+        }
+        if (hub.seenIds.size > 1200) {
+          hub.seenIds = new Set(fresh.map((t) => t.id));
+        }
+        if (fresh.length > 0) {
+          fresh.sort((a, b) => a.timestamp - b.timestamp);
+          hub.lastTrades = [...hub.lastTrades, ...fresh].slice(-120);
+          broadcastSse(hub, 'trades', fresh);
+        }
+      } catch {
+        // transient exchange error — keep trying softly
+      } finally {
+        if (!hub.closed && hub.clients.size > 0) {
+          hub.pollTimer = setTimeout(() => void runLoop(), 400);
+        }
+      }
+    };
+
+    void runLoop();
+  }
+
+  function startExchangeWs(hub: DomStreamHub, exchangeId: string, rawSymbol: string) {
+    const [base, quote] = rawSymbol.split('/');
+    if (!base || !quote) {
+      startDomFallbackPoll(hub, exchangeId, rawSymbol);
+      return;
+    }
+
+    let gotWsMessage = false;
+    const armWatchdog = () => {
+      hub.wsWatchdog = setTimeout(() => {
+        if (!gotWsMessage && !hub.closed) {
+          startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        }
+      }, 2800);
+    };
+
+    try {
+      if (exchangeId === 'binance') {
+        const pairLower = `${base}${quote}`.toLowerCase();
+        const ws = new WsCtor(
+          `wss://stream.binance.com:9443/stream?streams=${pairLower}@depth20@100ms/${pairLower}@aggTrade`
+        );
+        hub.ws = ws;
+        armWatchdog();
+
+        ws.on('message', (buf) => {
+          if (hub.closed) return;
+          try {
+            const msg = JSON.parse(buf.toString()) as {
+              stream?: string;
+              data?: {
+                bids?: Array<[string, string]>;
+                asks?: Array<[string, string]>;
+                a?: number;
+                p?: string;
+                q?: string;
+                T?: number;
+                m?: boolean;
+              };
+            };
+            const d = msg.data;
+            if (!d) return;
+            gotWsMessage = true;
+
+            if (msg.stream?.includes('@depth') && d.bids && d.asks) {
+              const book = buildOrderBookPayload(rawSymbol, exchangeId, d.bids, d.asks, 60, Date.now());
+              hub.lastBook = book;
+              broadcastSse(hub, 'book', book);
+            } else if (msg.stream?.includes('@aggTrade') && d.p && d.q) {
+              const price = Number(d.p);
+              const amount = Number(d.q);
+              const ts = Number(d.T) || Date.now();
+              const id = String(d.a ?? `${ts}-${price}-${amount}`);
+              if (Number.isFinite(price) && price > 0 && Number.isFinite(amount) && amount > 0 && !hub.seenIds.has(id)) {
+                hub.seenIds.add(id);
+                const item: MarketTradeItem = {
+                  id,
+                  timestamp: ts,
+                  price,
+                  amount,
+                  notional: price * amount,
+                  side: d.m ? 'sell' : 'buy',
+                };
+                hub.lastTrades = [...hub.lastTrades, item].slice(-120);
+                broadcastSse(hub, 'trades', [item]);
+              }
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        });
+        ws.on('error', () => {
+          if (!gotWsMessage && !hub.closed) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        ws.on('close', () => {
+          if (!hub.closed && !hub.usingFallback) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        return;
+      }
+
+      if (exchangeId === 'bybit') {
+        const pairUpper = `${base}${quote}`.toUpperCase();
+        const ws = new WsCtor('wss://stream.bybit.com/v5/public/spot');
+        hub.ws = ws;
+        armWatchdog();
+
+        ws.on('open', () => {
+          ws.send(
+            JSON.stringify({
+              op: 'subscribe',
+              args: [`orderbook.50.${pairUpper}`, `publicTrade.${pairUpper}`],
+            })
+          );
+          hub.wsPingTimer = setInterval(() => {
+            if (ws.readyState === 1) ws.send(JSON.stringify({ op: 'ping' }));
+          }, 15_000);
+        });
+
+        ws.on('message', (buf) => {
+          if (hub.closed) return;
+          try {
+            const msg = JSON.parse(buf.toString()) as {
+              topic?: string;
+              type?: 'snapshot' | 'delta';
+              ts?: number;
+              data?: {
+                b?: Array<[string, string]>;
+                a?: Array<[string, string]>;
+              } | Array<{
+                i?: string;
+                T?: number;
+                p?: string;
+                v?: string;
+                S?: 'Buy' | 'Sell';
+              }>;
+            };
+            if (!msg.topic || !msg.data) return;
+            gotWsMessage = true;
+
+            if (msg.topic.startsWith('orderbook.') && !Array.isArray(msg.data)) {
+              if (msg.type === 'snapshot') {
+                hub.bybitBids.clear();
+                hub.bybitAsks.clear();
+              }
+              for (const [p, s] of msg.data.b ?? []) {
+                const sz = Number(s);
+                if (sz <= 0) hub.bybitBids.delete(p);
+                else hub.bybitBids.set(p, sz);
+              }
+              for (const [p, s] of msg.data.a ?? []) {
+                const sz = Number(s);
+                if (sz <= 0) hub.bybitAsks.delete(p);
+                else hub.bybitAsks.set(p, sz);
+              }
+              const book = buildOrderBookPayload(
+                rawSymbol,
+                exchangeId,
+                Array.from(hub.bybitBids.entries()),
+                Array.from(hub.bybitAsks.entries()),
+                60,
+                msg.ts ?? Date.now()
+              );
+              hub.lastBook = book;
+              broadcastSse(hub, 'book', book);
+            } else if (msg.topic.startsWith('publicTrade.') && Array.isArray(msg.data)) {
+              const fresh: MarketTradeItem[] = [];
+              for (const t of msg.data) {
+                const price = Number(t.p);
+                const amount = Number(t.v);
+                const ts = Number(t.T) || Date.now();
+                const id = String(t.i ?? `${ts}-${price}-${amount}`);
+                if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(amount) || amount <= 0 || hub.seenIds.has(id)) continue;
+                hub.seenIds.add(id);
+                fresh.push({
+                  id,
+                  timestamp: ts,
+                  price,
+                  amount,
+                  notional: price * amount,
+                  side: t.S === 'Sell' ? 'sell' : 'buy',
+                });
+              }
+              if (fresh.length > 0) {
+                hub.lastTrades = [...hub.lastTrades, ...fresh].slice(-120);
+                broadcastSse(hub, 'trades', fresh);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        });
+        ws.on('error', () => {
+          if (!gotWsMessage && !hub.closed) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        ws.on('close', () => {
+          if (!hub.closed && !hub.usingFallback) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        return;
+      }
+
+      if (exchangeId === 'okx') {
+        const instId = `${base}-${quote}`.toUpperCase();
+        const ws = new WsCtor('wss://ws.okx.com:8443/ws/v5/public');
+        hub.ws = ws;
+        armWatchdog();
+
+        ws.on('open', () => {
+          ws.send(
+            JSON.stringify({
+              op: 'subscribe',
+              args: [
+                { channel: 'books5', instId },
+                { channel: 'trades', instId },
+              ],
+            })
+          );
+          hub.wsPingTimer = setInterval(() => {
+            if (ws.readyState === 1) ws.send('ping');
+          }, 15_000);
+        });
+
+        ws.on('message', (buf) => {
+          if (hub.closed) return;
+          const text = buf.toString();
+          if (text === 'pong') return;
+          try {
+            const msg = JSON.parse(text) as {
+              arg?: { channel?: string };
+              data?: Array<{
+                bids?: Array<[string, string]>;
+                asks?: Array<[string, string]>;
+                ts?: string;
+                tradeId?: string;
+                px?: string;
+                sz?: string;
+                side?: 'buy' | 'sell';
+              }>;
+            };
+            if (!msg.arg?.channel || !Array.isArray(msg.data)) return;
+            gotWsMessage = true;
+
+            if (msg.arg.channel === 'books5' && msg.data[0]?.bids && msg.data[0]?.asks) {
+              const book = buildOrderBookPayload(
+                rawSymbol,
+                exchangeId,
+                msg.data[0].bids,
+                msg.data[0].asks,
+                60,
+                Number(msg.data[0].ts) || Date.now()
+              );
+              hub.lastBook = book;
+              broadcastSse(hub, 'book', book);
+            } else if (msg.arg.channel === 'trades') {
+              const fresh: MarketTradeItem[] = [];
+              for (const t of msg.data) {
+                const price = Number(t.px);
+                const amount = Number(t.sz);
+                const ts = Number(t.ts) || Date.now();
+                const id = String(t.tradeId ?? `${ts}-${price}-${amount}`);
+                if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(amount) || amount <= 0 || hub.seenIds.has(id)) continue;
+                hub.seenIds.add(id);
+                fresh.push({
+                  id,
+                  timestamp: ts,
+                  price,
+                  amount,
+                  notional: price * amount,
+                  side: t.side === 'sell' ? 'sell' : 'buy',
+                });
+              }
+              if (fresh.length > 0) {
+                hub.lastTrades = [...hub.lastTrades, ...fresh].slice(-120);
+                broadcastSse(hub, 'trades', fresh);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        });
+        ws.on('error', () => {
+          if (!gotWsMessage && !hub.closed) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        ws.on('close', () => {
+          if (!hub.closed && !hub.usingFallback) startDomFallbackPoll(hub, exchangeId, rawSymbol);
+        });
+        return;
+      }
+    } catch {
+      // fall through to polling
+    }
+
+    startDomFallbackPoll(hub, exchangeId, rawSymbol);
+  }
+
+  app.get('/api/ccxt/dom-stream', async (req, res) => {
+    const exchangeId = String(req.query.exchange ?? 'binance').trim().toLowerCase();
+    const rawSymbol = String(req.query.symbol ?? 'BTC/USDT').trim().toUpperCase();
+
+    if (!ALLOWED_CCXT_EXCHANGES.has(exchangeId)) {
+      res.status(400).json({ error: `Unsupported exchange "${exchangeId}".` });
+      return;
+    }
+    if (!CRYPTO_PAIR_REGEX.test(rawSymbol)) {
+      res.status(400).json({ error: 'Invalid crypto pair format.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    res.write(': connected\n\n');
+
+    const key = `${exchangeId}:${rawSymbol}`;
+    let hub = domHubs.get(key);
+    if (!hub) {
+      hub = {
+        clients: new Set(),
+        lastBook: null,
+        lastTrades: [],
+        seenIds: new Set(),
+        ws: null,
+        pollTimer: null,
+        wsWatchdog: null,
+        heartbeat: null,
+        usingFallback: false,
+        closed: false,
+        bybitBids: new Map(),
+        bybitAsks: new Map(),
+        wsPingTimer: null,
+      };
+      hub.heartbeat = setInterval(() => {
+        if (hub && !hub.closed) {
+          for (const client of hub.clients) {
+            try {
+              client.write(': ping\n\n');
+            } catch {
+              hub.clients.delete(client);
+            }
+          }
+        }
+      }, 15_000);
+      domHubs.set(key, hub);
+
+      // Seed initial snapshot via CCXT so Frame 1 is populated immediately with deep book + recent prints
+      const activeHub = hub;
+      void (async () => {
+        try {
+          const ex = getCcxtExchange(exchangeId);
+          const resolved = await resolveCcxtSymbol(ex, rawSymbol);
+          const [rawBook, rawTrades] = await Promise.all([
+            ex.fetchOrderBook(resolved, 60),
+            ex.fetchTrades(resolved, undefined, 100),
+          ]);
+          if (activeHub.closed) return;
+          if (!activeHub.lastBook) {
+            const seedBook = buildOrderBookPayload(
+              resolved,
+              exchangeId,
+              rawBook.bids as Array<[number, number]>,
+              rawBook.asks as Array<[number, number]>,
+              60,
+              typeof rawBook.timestamp === 'number' ? rawBook.timestamp : Date.now()
+            );
+            activeHub.lastBook = seedBook;
+            broadcastSse(activeHub, 'book', seedBook);
+          }
+          const seedTrades: MarketTradeItem[] = [];
+          for (const tr of rawTrades) {
+            const price = Number(tr.price);
+            const amount = Number(tr.amount);
+            const ts = typeof tr.timestamp === 'number' ? tr.timestamp : Date.now();
+            if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(amount) || amount <= 0) continue;
+            const id = String(tr.id ?? `${ts}-${price}-${amount}`);
+            if (activeHub.seenIds.has(id)) continue;
+            activeHub.seenIds.add(id);
+            seedTrades.push({
+              id,
+              timestamp: ts,
+              price,
+              amount,
+              notional: price * amount,
+              side: tr.side === 'sell' ? 'sell' : 'buy',
+            });
+          }
+          if (seedTrades.length > 0) {
+            seedTrades.sort((a, b) => a.timestamp - b.timestamp);
+            activeHub.lastTrades = seedTrades.slice(-120);
+            broadcastSse(activeHub, 'trades', seedTrades);
+          }
+        } catch {
+          // WS stream will still populate
+        }
+      })();
+
+      startExchangeWs(hub, exchangeId, rawSymbol);
+    }
+
+    hub.clients.add(res);
+    if (hub.lastBook) {
+      res.write(`event: book\ndata: ${JSON.stringify(hub.lastBook)}\n\n`);
+    }
+    if (hub.lastTrades.length > 0) {
+      res.write(`event: trades\ndata: ${JSON.stringify(hub.lastTrades)}\n\n`);
+    }
+
+    req.on('close', () => {
+      if (!hub) return;
+      hub.clients.delete(res);
+      if (hub.clients.size === 0) {
+        destroyHub(key, hub);
+      }
+    });
   });
 
   // Secure historical OHLCV proxy for equities/ETFs (Yahoo Finance)

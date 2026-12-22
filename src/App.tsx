@@ -38,6 +38,7 @@ import {
   TrendingUp,
   Keyboard,
   ScanSearch,
+  BookOpen,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -86,6 +87,8 @@ import type {
   LivePaperOrderType,
   LivePaperSide,
   PaperTicketPreset,
+  JournalDayMeta,
+  JournalMetaMap,
 } from './types/trading';
 import {
   downloadTextFile,
@@ -137,6 +140,9 @@ import { TimezoneModal } from './components/TimezoneModal';
 import { HotkeysModal } from './components/HotkeysModal';
 import { HistoricalDataModal } from './components/HistoricalDataModal';
 import { MarketScannerView } from './components/MarketScannerView';
+import { OrderBookPanel } from './components/OrderBookPanel';
+import { TradeJournalView } from './components/TradeJournalView';
+import { loadJournalMetaMap, saveJournalMetaMap } from './utils/journal';
 import { getDisplaySymbol } from './utils/marketSpecs';
 import {
   formatTimezoneClock,
@@ -432,6 +438,37 @@ export default function App() {
   const [paperSoundEnabled, setPaperSoundEnabled] = useState<boolean>(() => loadPaperSoundEnabled());
   const paperSoundEnabledRef = useRef(paperSoundEnabled);
   paperSoundEnabledRef.current = paperSoundEnabled;
+
+  // Trade Journal & P&L Calendar state (metadata persisted in localStorage)
+  const [showJournal, setShowJournal] = useState<boolean>(false);
+  const [domSplitHalf, setDomSplitHalf] = useState<boolean>(true);
+  const [journalMeta, setJournalMeta] = useState<JournalMetaMap>(() => loadJournalMetaMap());
+  useEffect(() => {
+    saveJournalMetaMap(journalMeta);
+  }, [journalMeta]);
+  const handleSaveJournalDayMeta = useCallback(
+    (dateKey: string, patch: Partial<Omit<JournalDayMeta, 'date' | 'updatedAt'>>) => {
+      setJournalMeta((prev) => {
+        const existing: JournalDayMeta = prev[dateKey] ?? {
+          date: dateKey,
+          rating: null,
+          marketBias: '',
+          dailyNotes: '',
+          updatedAt: Date.now(),
+        };
+        return {
+          ...prev,
+          [dateKey]: {
+            ...existing,
+            ...patch,
+            date: dateKey,
+            updatedAt: Date.now(),
+          },
+        };
+      });
+    },
+    []
+  );
 
   // Timeframe dropdown state
   const [showTimeframeMenu, setShowTimeframeMenu] = useState(false);
@@ -4086,7 +4123,7 @@ export default function App() {
           />
         )}
 
-        {showScanner && !showWorkspace && (
+        {showScanner && !showWorkspace && !showJournal && (
           <MarketScannerView
             exchange={exchange}
             liveTickers={liveTickers}
@@ -4123,7 +4160,53 @@ export default function App() {
           />
         )}
 
-        <div className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${showWorkspace || showScanner ? 'hidden' : 'flex'}`}>
+        {showJournal && !showWorkspace && (
+          <TradeJournalView
+            account={paperAccount}
+            journalMeta={journalMeta}
+            timezone={timezone}
+            onSaveDayMeta={handleSaveJournalDayMeta}
+            onUpdateTradeNote={(tradeId, note) =>
+              applyPaperAccountUpdate((prev) => ({
+                ...prev,
+                closedTrades: prev.closedTrades.map((t) =>
+                  t.id === tradeId ? { ...t, note } : t
+                ),
+              }))
+            }
+            onUpdateTradeTags={(tradeId, tags) =>
+              applyPaperAccountUpdate((prev) => ({
+                ...prev,
+                closedTrades: prev.closedTrades.map((t) =>
+                  t.id === tradeId ? { ...t, setupTags: tags } : t
+                ),
+              }))
+            }
+            onDeleteTrade={(tradeId) =>
+              applyPaperAccountUpdate((prev) => ({
+                ...prev,
+                closedTrades: prev.closedTrades.filter((t) => t.id !== tradeId),
+              }))
+            }
+            onReplayTrade={(trade) => {
+              setShowJournal(false);
+              void handleReplayJournalTrade(trade);
+            }}
+            onSelectPair={(sym, exId) => {
+              setShowJournal(false);
+              setExchange(exId);
+              setSymbolInput(sym);
+              void loadSymbol(sym, interval, range, exId);
+            }}
+            onOpenPaperTicket={() => {
+              setShowJournal(false);
+              setShowPaperTicket(true);
+            }}
+            onClose={() => setShowJournal(false)}
+          />
+        )}
+
+        <div className={`flex-1 min-w-0 min-h-0 flex-col overflow-hidden ${showWorkspace || showScanner || showJournal ? 'hidden' : 'flex'}`}>
           {layout === 'dock' && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {/* Full-width Superchart with Left Drawing Rail */}
@@ -4280,6 +4363,11 @@ export default function App() {
                             }))
                           }
                           onReplayTrade={(trade) => void handleReplayJournalTrade(trade)}
+                          onOpenJournal={() => {
+                            setShowWorkspace(false);
+                            setShowScanner(false);
+                            setShowJournal(true);
+                          }}
                         />
                       )}
                 </div>
@@ -4326,8 +4414,43 @@ export default function App() {
           )}
         </div>
 
-        {/* Right Rail: Live Paper Trading Order Ticket OR Watchlist */}
-        {showPaperTicket && !showWorkspace && (
+        {/* CScalp Order Book & Tape (DOM) — stays open alongside Paper Ticket when staging Limit orders */}
+        {rightDrawer === 'dom' && !showWorkspace && !showJournal && (
+          <OrderBookPanel
+            symbol={dataset.symbol}
+            exchange={exchange}
+            timezone={timezone}
+            isSplitHalf={domSplitHalf}
+            onToggleSplitHalf={() => setDomSplitHalf((v) => !v)}
+            activePosition={activePaperPosition}
+            pendingOrders={paperAccount.pendingOrders}
+            onPlaceQuickOrder={handlePlaceLivePaperOrder}
+            onClosePosition={handleCloseLivePaperPosition}
+            onCancelOrder={handleCancelPendingOrder}
+            onSelectPrice={(price, suggestedSide) => {
+              setPaperTicketPreset({
+                side: suggestedSide,
+                orderType: 'limit',
+                limitPrice: price,
+                seq: Date.now(),
+              });
+              setShowPaperTicket(true);
+              showToast(
+                'info',
+                `Staged Limit ${suggestedSide === 'long' ? 'Long' : 'Short'} at ${price}`
+              );
+            }}
+            onSwitchToCrypto={(sym) => {
+              setSymbolInput(sym);
+              void loadSymbol(sym, interval, range, exchange);
+            }}
+            onOpenWatchlist={() => setRightDrawer('watchlist')}
+            onClose={() => setRightDrawer(null)}
+          />
+        )}
+
+        {/* Right Rail: Live Paper Trading Order Ticket */}
+        {showPaperTicket && !showWorkspace && !showJournal && (
           <LivePaperTicket
             symbol={dataset.symbol}
             exchange={exchange}
@@ -4369,8 +4492,8 @@ export default function App() {
           />
         )}
 
-        {/* Single Active Right Drawer Slot: Watchlist | Object Tree | Alerts */}
-        {rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace && (
+        {/* Single Active Right Drawer Slot: Watchlist | Object Tree | Alerts | DOM */}
+        {rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace && !showJournal && (
           <WatchlistRail
             activeSymbol={dataset.symbol}
             activeExchange={exchange}
@@ -4398,7 +4521,7 @@ export default function App() {
           />
         )}
 
-        {rightDrawer === 'layers' && !showPaperTicket && !showWorkspace && (
+        {rightDrawer === 'layers' && !showPaperTicket && !showWorkspace && !showJournal && (
           <ObjectTreePanel
             symbol={dataset.symbol}
             drawings={symbolDrawings}
@@ -4430,7 +4553,7 @@ export default function App() {
           />
         )}
 
-        {rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace && (
+        {rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace && !showJournal && (
           <AlertsPanel
             symbol={dataset.symbol}
             interval={dataset.interval}
@@ -4467,13 +4590,14 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowJournal(false);
               setShowPaperTicket(false);
               setRightDrawer((d) => (d === 'watchlist' ? null : 'watchlist'));
             }}
             title="Watchlist"
             aria-label="Toggle watchlist"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace
+              rightDrawer === 'watchlist' && !showPaperTicket && !showWorkspace && !showJournal
                 ? 'bg-[#27272a]/10 dark:bg-white/12 text-[#111113] dark:text-white'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4485,13 +4609,32 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowJournal(false);
+              setRightDrawer((d) => (d === 'dom' ? null : 'dom'));
+            }}
+            title="Order Book & Tape (DOM)"
+            aria-label="Toggle order book and tape"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              rightDrawer === 'dom' && !showWorkspace && !showJournal
+                ? 'bg-[#2962ff]/15 text-[#2962ff]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowJournal(false);
               setShowPaperTicket(false);
               setRightDrawer((d) => (d === 'alerts' ? null : 'alerts'));
             }}
             title="Alerts"
             aria-label="Toggle alerts panel"
             className={`relative w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace
+              rightDrawer === 'alerts' && !showPaperTicket && !showWorkspace && !showJournal
                 ? 'bg-amber-500/15 text-amber-500'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4508,13 +4651,14 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowJournal(false);
               setShowPaperTicket(false);
               setRightDrawer((d) => (d === 'layers' ? null : 'layers'));
             }}
             title="Object Tree & Drawing Layers"
             aria-label="Toggle object tree"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              rightDrawer === 'layers' && !showPaperTicket && !showWorkspace
+              rightDrawer === 'layers' && !showPaperTicket && !showWorkspace && !showJournal
                 ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4526,6 +4670,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowJournal(false);
               if (layout === 'dock') {
                 setDockTab('tester');
                 setDockCollapsed((c) => (dockTab === 'tester' ? !c : false));
@@ -4538,7 +4683,7 @@ export default function App() {
             title="Strategy Tester"
             aria-label="Open strategy tester"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              !showWorkspace && layout === 'dock' && !dockCollapsed && dockTab === 'tester'
+              !showWorkspace && !showJournal && layout === 'dock' && !dockCollapsed && dockTab === 'tester'
                 ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4550,6 +4695,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowJournal(false);
               setShowPaperTicket((prev) => {
                 const next = !prev;
                 if (next && layout === 'dock') {
@@ -4562,7 +4708,7 @@ export default function App() {
             title="Paper Trading Ticket"
             aria-label="Toggle paper trading"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              showPaperTicket && !showWorkspace
+              showPaperTicket && !showWorkspace && !showJournal
                 ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4574,6 +4720,25 @@ export default function App() {
             type="button"
             onClick={() => {
               setShowWorkspace(false);
+              setShowScanner(false);
+              setShowJournal((v) => !v);
+            }}
+            title="Trade Journal & P&L Calendar"
+            aria-label="Toggle trade journal"
+            className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+              showJournal && !showWorkspace
+                ? 'bg-[#2962ff]/15 text-[#2962ff]'
+                : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
+            }`}
+          >
+            <Calendar className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowWorkspace(false);
+              setShowJournal(false);
               if (layout === 'dock') {
                 setDockTab('editor');
                 setDockCollapsed((c) => (dockTab === 'editor' ? !c : false));
@@ -4586,7 +4751,7 @@ export default function App() {
             title="Pine Script Editor"
             aria-label="Open Pine Script editor"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              !showWorkspace && layout === 'dock' && !dockCollapsed && dockTab === 'editor'
+              !showWorkspace && !showJournal && layout === 'dock' && !dockCollapsed && dockTab === 'editor'
                 ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4596,7 +4761,10 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setShowWorkspace((v) => !v)}
+            onClick={() => {
+              setShowJournal(false);
+              setShowWorkspace((v) => !v);
+            }}
             title="Multi-Pair Workspace"
             aria-label="Toggle workspace"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${

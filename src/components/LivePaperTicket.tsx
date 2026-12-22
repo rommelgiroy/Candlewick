@@ -123,11 +123,17 @@ export const LivePaperTicket: React.FC<LivePaperTicketProps> = ({
       ? ticker.ask - ticker.bid
       : null;
 
-  // Apply preset handoff from Strategy Tester
+  // Apply preset handoff from Strategy Tester or Order Book & Tape (DOM)
   useEffect(() => {
     if (!preset) return;
     if (typeof preset.slPct === 'number' && preset.slPct >= 0) setSlPct(preset.slPct);
     if (typeof preset.tpPct === 'number' && preset.tpPct >= 0) setTpPct(preset.tpPct);
+    if (preset.orderType === 'limit' || preset.orderType === 'market') {
+      setOrderType(preset.orderType);
+    }
+    if (typeof preset.limitPrice === 'number' && Number.isFinite(preset.limitPrice) && preset.limitPrice > 0) {
+      setLimitPriceInput(String(preset.limitPrice));
+    }
   }, [preset?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reset limit price input when changing symbol

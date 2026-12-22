@@ -354,6 +354,56 @@ export async function fetchCcxtWatchlistTickers(
   }
 }
 
+export async function fetchCcxtOrderBook(
+  exchange: CcxtExchangeId,
+  symbol: string,
+  limit = 50,
+  signal?: AbortSignal
+): Promise<import('../types/trading').OrderBookSnapshot> {
+  const params = new URLSearchParams({
+    exchange,
+    symbol: symbol.trim().toUpperCase(),
+    limit: String(limit),
+  });
+  const res = await fetch(`/api/ccxt/orderbook?${params.toString()}`, { signal });
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const errBody = (await res.json()) as { error?: string };
+      if (errBody?.error) message = errBody.error;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new Error(message);
+  }
+  return (await res.json()) as import('../types/trading').OrderBookSnapshot;
+}
+
+export async function fetchCcxtTrades(
+  exchange: CcxtExchangeId,
+  symbol: string,
+  limit = 60,
+  signal?: AbortSignal
+): Promise<import('../types/trading').MarketTradesSnapshot> {
+  const params = new URLSearchParams({
+    exchange,
+    symbol: symbol.trim().toUpperCase(),
+    limit: String(limit),
+  });
+  const res = await fetch(`/api/ccxt/trades?${params.toString()}`, { signal });
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const errBody = (await res.json()) as { error?: string };
+      if (errBody?.error) message = errBody.error;
+    } catch {
+      // ignore json parse failure
+    }
+    throw new Error(message);
+  }
+  return (await res.json()) as import('../types/trading').MarketTradesSnapshot;
+}
+
 export async function fetchYahooWatchlistTickers(
   symbols: string[]
 ): Promise<Record<string, LiveTickerSnapshot>> {

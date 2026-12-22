@@ -568,6 +568,8 @@ export interface LivePaperAccount {
 
 export interface PaperTicketPreset {
   side?: LivePaperSide;
+  orderType?: LivePaperOrderType;
+  limitPrice?: number;
   slPct?: number;
   tpPct?: number;
   note?: string;
@@ -649,7 +651,57 @@ export interface ChartPaneConfig {
   hideIndicators?: boolean;
 }
 
-export type RightDrawerTab = 'watchlist' | 'layers' | 'alerts' | null;
+export type RightDrawerTab = 'watchlist' | 'layers' | 'alerts' | 'dom' | null;
+
+export interface OrderBookLevel {
+  price: number;
+  size: number;
+  total: number;
+}
+
+export interface OrderBookSnapshot {
+  symbol: string;
+  exchange: CcxtExchangeId;
+  timestamp: number;
+  bestBid: number | null;
+  bestAsk: number | null;
+  midPrice: number | null;
+  spread: number | null;
+  spreadPct: number | null;
+  bidVolume: number;
+  askVolume: number;
+  imbalancePct: number;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+}
+
+export interface MarketTradePrint {
+  id: string;
+  timestamp: number;
+  price: number;
+  amount: number;
+  notional: number;
+  side: 'buy' | 'sell';
+}
+
+export interface MarketTradesSnapshot {
+  symbol: string;
+  exchange: CcxtExchangeId;
+  timestamp: number;
+  trades: MarketTradePrint[];
+}
+
+export type JournalMarketBias = '' | 'bullish' | 'bearish' | 'neutral';
+
+export interface JournalDayMeta {
+  date: string; // YYYY-MM-DD in active chart timezone
+  rating: 1 | 2 | 3 | 4 | 5 | null;
+  marketBias: JournalMarketBias;
+  dailyNotes: string;
+  updatedAt: number;
+}
+
+export type JournalMetaMap = Record<string, JournalDayMeta>;
 
 export type AlertKind = 'price' | 'drawing' | 'indicator';
 

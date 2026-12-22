@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Play, Search, ShieldCheck, Square, Trash2, X } from 'lucide-react';
+import { Calendar, Download, Play, Search, ShieldCheck, Square, Trash2, X } from 'lucide-react';
 import type { CcxtExchangeId, LivePaperAccount, LivePaperClosedTrade, LivePaperExitReason } from '../types/trading';
 import { getDisplaySymbol } from '../utils/marketSpecs';
 import {
@@ -34,6 +34,7 @@ interface LivePaperDockProps {
   onUpdateTradeNote: (tradeId: number, note: string) => void;
   onDeleteTrade: (tradeId: number) => void;
   onReplayTrade?: (trade: LivePaperClosedTrade) => void;
+  onOpenJournal?: () => void;
 }
 
 function fmtTime(ts: number): string {
@@ -59,6 +60,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
   onUpdateTradeNote,
   onDeleteTrade,
   onReplayTrade,
+  onOpenJournal,
 }) => {
   const [tab, setTab] = useState<PaperTab>('positions');
   const [searchQuery, setSearchQuery] = useState('');
@@ -227,6 +229,18 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
             >
               <Download className="w-3 h-3" />
               <span>CSV</span>
+            </button>
+          )}
+
+          {onOpenJournal && (
+            <button
+              type="button"
+              onClick={onOpenJournal}
+              title="Open full Trade Journal & P&L Calendar"
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-sans font-semibold rounded border border-[#2962ff]/40 text-[#2962ff] dark:text-[#7da3ff] hover:bg-[#2962ff]/10 cursor-pointer whitespace-nowrap"
+            >
+              <Calendar className="w-3 h-3" />
+              <span>Calendar</span>
             </button>
           )}
         </div>
