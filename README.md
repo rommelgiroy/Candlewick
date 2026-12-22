@@ -1,4 +1,4 @@
-# PineBench 📈
+# Candlewick 📈
 
 > Professional TradingView-Grade Quant Trading, Pine Script v6 Studio & Real-Time Paper Trading Platform.
 
