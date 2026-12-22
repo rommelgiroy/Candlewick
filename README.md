@@ -2,7 +2,7 @@
 
 > Professional TradingView-Grade Quant Trading, Pine Script v6 Studio & Real-Time Paper Trading Platform.
 
-PineBench is a high-performance web-based technical analysis studio built for quantitative traders, Pine Script algorithm developers, and active discretionary traders. It features a custom 60 FPS HTML5 Canvas charting engine, complete Pine Script v6 strategy backtesting and indicator parser, live cryptocurrency streams via CCXT, Yahoo Finance multi-asset data, a simulated paper trading engine with draggable on-chart SL/TP order lines, the Top 10 LuxAlgo indicator suite, and customizable drawing tools with Fibonacci level editors.
+Candlewick is a high-performance web-based technical analysis studio built for quantitative traders, Pine Script algorithm developers, and active discretionary traders. It features a custom 60 FPS HTML5 Canvas charting engine, complete Pine Script v6 strategy backtesting and indicator parser, live cryptocurrency streams via CCXT, Yahoo Finance multi-asset data, a simulated paper trading engine with draggable on-chart SL/TP order lines, the Top 10 LuxAlgo indicator suite, and customizable drawing tools with Fibonacci level editors.
 
 ---
 
