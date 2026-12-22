@@ -64,19 +64,24 @@ import {
 import { runPineBacktest } from './engine/pineEngine';
 import type {
   BacktestResult,
+  BgColorEvent,
   CcxtExchangeId,
   ChartDrawing,
   ChartSettings,
   DateRange,
   DrawingTool,
+  HLineDef,
   LiveTickerSnapshot,
   MarketDataset,
   PineInputOverrides,
+  PlotSeries,
+  PlotShapeDef,
   QuickIndicatorInstance,
   QuickIndicatorParamValue,
   QuickIndicatorType,
   SavedStrategy,
   Timeframe,
+  TradeRecord,
   LivePaperAccount,
   LivePaperOrderType,
   LivePaperSide,
@@ -117,13 +122,14 @@ import {
   DRAWING_TOOL_MAP,
   DrawingRail,
 } from './components/DrawingRail';
+import { FavoriteToolsBar } from './components/FavoriteToolsBar';
 import { PairWorkspace } from './components/PairWorkspace';
 import { LivePaperTicket } from './components/LivePaperTicket';
 import { LivePaperDock } from './components/LivePaperDock';
 import { SymbolSearchModal, getSymbolBadgeStyle } from './components/SymbolSearchModal';
 import { ChartTypePicker } from './components/ChartTypePicker';
 import { GridLayoutPicker } from './components/GridLayoutPicker';
-import { SplitChartPane } from './components/SplitChartPane';
+import { PaneEyeMenu, SplitChartPane } from './components/SplitChartPane';
 import { ObjectTreePanel } from './components/ObjectTreePanel';
 import { AlertsPanel, type AlertDraftPrefill } from './components/AlertsPanel';
 import { DrawingSettingsModal } from './components/DrawingSettingsModal';
@@ -195,6 +201,14 @@ interface ChartTab {
 }
 
 const CHART_TABS_KEY = 'pinebench.tabs.v1';
+
+const EMPTY_PLOTS: PlotSeries[] = [];
+const EMPTY_HLINES: HLineDef[] = [];
+const EMPTY_PLOT_SHAPES: PlotShapeDef[] = [];
+const EMPTY_BG_COLORS: BgColorEvent[] = [];
+const EMPTY_TRADES: TradeRecord[] = [];
+const EMPTY_DRAWINGS: ChartDrawing[] = [];
+const EMPTY_INDICATOR_CHIPS: QuickIndicatorChip[] = [];
 
 const DEFAULT_CHART_TABS: ChartTab[] = [
   { id: 'tab-btc', symbol: 'BTC/USDT', timeframe: '15m', exchange: 'binance' },
@@ -293,7 +307,7 @@ function defaultSplitPanes(symbol: string, exchange: CcxtExchangeId, baseTf: Tim
 function loadGridState(): SavedGridState {
   const fallback: SavedGridState = {
     mode: '1x1',
-    sync: { crosshair: true, symbol: true, interval: false, chartType: false },
+    sync: { crosshair: true, symbol: true, interval: false, chartType: false, drawings: true },
     panes: defaultSplitPanes('BTC/USDT', 'binance', '15m'),
   };
   try {
@@ -1681,6 +1695,14 @@ export default function App() {
           [dataset.symbol]: [...cur, drawing],
         };
       });
+      setHideDrawings(false);
+      setGridPanes((panes) =>
+        panes.some((p) => p.id === (drawing.paneId ?? 'pane-0') && p.hideDrawings)
+          ? panes.map((p) =>
+              p.id === (drawing.paneId ?? 'pane-0') ? { ...p, hideDrawings: false } : p
+            )
+          : panes
+      );
     },
     [dataset.symbol, pushUndo]
   );
@@ -1752,6 +1774,14 @@ export default function App() {
         pushUndo(sym, cur);
         return { ...prev, [sym]: [...cur, drawing] };
       });
+      setHideDrawings(false);
+      if (drawing.paneId) {
+        setGridPanes((panes) =>
+          panes.some((p) => p.id === drawing.paneId && p.hideDrawings)
+            ? panes.map((p) => (p.id === drawing.paneId ? { ...p, hideDrawings: false } : p))
+            : panes
+        );
+      }
     },
     [pushUndo]
   );
@@ -1816,41 +1846,59 @@ export default function App() {
     [dataset.symbol, pushUndo, showToast]
   );
 
-  const handleUndoDrawing = useCallback(() => {
-    const stack = undoStackRef.current[dataset.symbol];
+  const handleUndoDrawing = useCallback((targetSym?: string | unknown) => {
+    const sym =
+      typeof targetSym === 'string' && targetSym
+        ? targetSym
+        : gridMode === '1x1' || focusedPaneId === 'pane-0'
+          ? dataset.symbol
+          : (gridPanes.find((p) => p.id === focusedPaneId)?.symbol ?? dataset.symbol);
+    const stack = undoStackRef.current[sym];
     if (!stack || stack.length === 0) return;
     const prevList = stack.pop()!;
     setDrawingsMap((m) => {
-      const cur = m[dataset.symbol] ?? [];
-      redoStackRef.current[dataset.symbol] = [...(redoStackRef.current[dataset.symbol] ?? []), cur];
-      return { ...m, [dataset.symbol]: prevList };
+      const cur = m[sym] ?? [];
+      redoStackRef.current[sym] = [...(redoStackRef.current[sym] ?? []), cur];
+      return { ...m, [sym]: prevList };
     });
     setHistoryTick((t) => t + 1);
-  }, [dataset.symbol]);
+  }, [dataset.symbol, gridMode, focusedPaneId, gridPanes]);
 
-  const handleRedoDrawing = useCallback(() => {
-    const stack = redoStackRef.current[dataset.symbol];
+  const handleRedoDrawing = useCallback((targetSym?: string | unknown) => {
+    const sym =
+      typeof targetSym === 'string' && targetSym
+        ? targetSym
+        : gridMode === '1x1' || focusedPaneId === 'pane-0'
+          ? dataset.symbol
+          : (gridPanes.find((p) => p.id === focusedPaneId)?.symbol ?? dataset.symbol);
+    const stack = redoStackRef.current[sym];
     if (!stack || stack.length === 0) return;
     const nextList = stack.pop()!;
     setDrawingsMap((m) => {
-      const cur = m[dataset.symbol] ?? [];
-      undoStackRef.current[dataset.symbol] = [...(undoStackRef.current[dataset.symbol] ?? []), cur];
-      return { ...m, [dataset.symbol]: nextList };
+      const cur = m[sym] ?? [];
+      undoStackRef.current[sym] = [...(undoStackRef.current[sym] ?? []), cur];
+      return { ...m, [sym]: nextList };
     });
     setHistoryTick((t) => t + 1);
-  }, [dataset.symbol]);
+  }, [dataset.symbol, gridMode, focusedPaneId, gridPanes]);
 
-  const handleClearDrawings = useCallback(() => {
+  const handleClearDrawings = useCallback((targetSym?: string | unknown) => {
+    const sym =
+      typeof targetSym === 'string' && targetSym
+        ? targetSym
+        : gridMode === '1x1' || focusedPaneId === 'pane-0'
+          ? dataset.symbol
+          : (gridPanes.find((p) => p.id === focusedPaneId)?.symbol ?? dataset.symbol);
     setDrawingsMap((prev) => {
-      const cur = prev[dataset.symbol] ?? [];
+      const cur = prev[sym] ?? [];
       if (!cur.length) return prev;
-      pushUndo(dataset.symbol, cur);
+      pushUndo(sym, cur);
       const next = { ...prev };
-      delete next[dataset.symbol];
+      delete next[sym];
       return next;
     });
-    showToast('info', `Cleared drawings on ${dataset.symbol}`);
-  }, [dataset.symbol, pushUndo, showToast]);
+    showToast('info', `Cleared drawings on ${sym}`);
+  }, [dataset.symbol, gridMode, focusedPaneId, gridPanes, pushUndo, showToast]);
 
   const handleAddQuickIndicator = useCallback(
     (type: QuickIndicatorType) => {
@@ -2464,21 +2512,67 @@ export default function App() {
 
   const unreadAlertCount = alertLogs.filter((l) => !l.acknowledged).length;
 
+  const getPaneDrawings = useCallback(
+    (sym: string, paneId: string): ChartDrawing[] => {
+      const list = drawingsMap[sym];
+      if (!list || list.length === 0) return EMPTY_DRAWINGS;
+      if (gridSync.drawings !== false) return list;
+      return list.filter((d) => (d.paneId ?? 'pane-0') === paneId);
+    },
+    [drawingsMap, gridSync.drawings]
+  );
+
+  const primaryPaneConfig = gridPanes[0];
+  const pane0HideDrawings = gridMode === '1x1' ? hideDrawings : Boolean(primaryPaneConfig?.hideDrawings);
+  const pane0HideIndicators = gridMode === '1x1' ? false : Boolean(primaryPaneConfig?.hideIndicators);
+
+  const handleToggleGlobalHideDrawings = useCallback(() => {
+    setHideDrawings((prev) => {
+      const next = !prev;
+      setGridPanes((panes) => panes.map((p) => ({ ...p, hideDrawings: next })));
+      return next;
+    });
+  }, []);
+
+  const handleTogglePaneDrawings = useCallback((paneId: string) => {
+    setGridPanes((panes) => {
+      const target = panes.find((p) => p.id === paneId);
+      const nextHidden = !Boolean(target?.hideDrawings);
+      if (!nextHidden) setHideDrawings(false);
+      return panes.map((p) => (p.id === paneId ? { ...p, hideDrawings: nextHidden } : p));
+    });
+  }, []);
+
+  const handleTogglePaneIndicators = useCallback((paneId: string) => {
+    setGridPanes((panes) =>
+      panes.map((p) => (p.id === paneId ? { ...p, hideIndicators: !Boolean(p.hideIndicators) } : p))
+    );
+  }, []);
+
+  const handleSetPaneVisibilityBoth = useCallback((paneId: string, hidden: boolean) => {
+    if (!hidden) setHideDrawings(false);
+    setGridPanes((panes) =>
+      panes.map((p) =>
+        p.id === paneId ? { ...p, hideDrawings: hidden, hideIndicators: hidden } : p
+      )
+    );
+  }, []);
+
   const renderPrimaryPriceChart = (compactMode = false, hideFavBar = false) => (
     <PriceChart
       paneId="pane-0"
       symbol={dataset.symbol}
       bars={primaryTransformed.bars}
-      plots={mergedPlots}
-      hlines={mergedHlines}
-      plotShapes={mergedPlotShapes}
-      bgColors={mergedBgColors}
-      trades={showStrategyOverlays ? backtestResult.trades : []}
+      plots={pane0HideIndicators ? EMPTY_PLOTS : mergedPlots}
+      hlines={pane0HideIndicators ? EMPTY_HLINES : mergedHlines}
+      plotShapes={pane0HideIndicators ? EMPTY_PLOT_SHAPES : mergedPlotShapes}
+      bgColors={pane0HideIndicators ? EMPTY_BG_COLORS : mergedBgColors}
+      trades={!pane0HideIndicators && showStrategyOverlays ? backtestResult.trades : EMPTY_TRADES}
       isDark={theme === 'dark'}
       focusedTradeId={focusedTradeId}
       onClearFocus={() => setFocusedTradeId(null)}
-      activeTool={focusedPaneId === 'pane-0' || gridMode === '1x1' ? activeTool : 'crosshair'}
-      drawings={symbolDrawings}
+      activeTool={activeTool}
+      drawings={getPaneDrawings(dataset.symbol, 'pane-0')}
       onAddDrawing={handleAddDrawing}
       onUpdateDrawing={handleUpdateDrawing}
       onDeleteDrawing={handleDeleteDrawing}
@@ -2490,9 +2584,9 @@ export default function App() {
       liveTick={liveTick}
       magnetMode={magnetMode}
       stayInDrawingMode={stayInDrawingMode}
-      hideDrawings={hideDrawings}
+      hideDrawings={pane0HideDrawings}
       strategyTitle={backtestResult.config.title || activeStrategy.name}
-      strategyOnChart={strategyOnChart}
+      strategyOnChart={!pane0HideIndicators && strategyOnChart}
       strategyVisible={strategyVisible}
       onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
       onRemoveStrategy={() => {
@@ -2500,7 +2594,7 @@ export default function App() {
         setFocusedTradeId(null);
         showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
       }}
-      quickIndicatorChips={quickIndicatorChips}
+      quickIndicatorChips={pane0HideIndicators ? EMPTY_INDICATOR_CHIPS : quickIndicatorChips}
       onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
       onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
       onRemoveQuickIndicator={handleRemoveQuickIndicator}
@@ -2550,6 +2644,7 @@ export default function App() {
       hideFavoriteBar={hideFavBar || !showFavoriteBar}
       timezone={timezone}
       replayTrade={replayActive && replayTrade?.symbol === dataset.symbol ? replayTrade : null}
+      onFocus={() => setFocusedPaneId('pane-0')}
     />
   );
 
@@ -2565,30 +2660,37 @@ export default function App() {
           ? 'grid grid-cols-1 grid-rows-2 gap-px bg-[#e4e4e7] dark:bg-[#242427]'
           : 'grid grid-cols-1 md:grid-cols-2 grid-rows-2 gap-px bg-[#e4e4e7] dark:bg-[#242427]';
 
-  const renderChartPane = () => (
-    <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
-      {/* TradingView Grouped Left Drawing Rail with Flyout Sub-Menus */}
-      <DrawingRail
-        activeTool={activeTool}
-        onSelectTool={setActiveTool}
-        magnetMode={magnetMode}
-        onToggleMagnet={() => setMagnetMode((v) => !v)}
-        stayInDrawingMode={stayInDrawingMode}
-        onToggleStayInDrawingMode={() => setStayInDrawingMode((v) => !v)}
-        hideDrawings={hideDrawings}
-        onToggleHideDrawings={() => setHideDrawings((v) => !v)}
-        canUndo={canUndoDrawings}
-        canRedo={canRedoDrawings}
-        onUndo={handleUndoDrawing}
-        onRedo={handleRedoDrawing}
-        drawingCount={symbolDrawings.length}
-        symbol={dataset.symbol}
-        onClearAll={handleClearDrawings}
-        favoriteTools={favoriteTools}
-        onToggleFavoriteTool={handleToggleFavoriteTool}
-        showFavoriteBar={showFavoriteBar}
-        onToggleShowFavoriteBar={() => setShowFavoriteBar((v) => !v)}
-      />
+  const renderChartPane = () => {
+    const focusedSymbol =
+      gridMode === '1x1' || focusedPaneId === 'pane-0'
+        ? dataset.symbol
+        : (gridPanes.find((p) => p.id === focusedPaneId)?.symbol ?? dataset.symbol);
+    const focusedSymbolDrawings = drawingsMap[focusedSymbol] ?? [];
+
+    return (
+      <div className="flex flex-1 min-h-0 min-w-0 overflow-hidden">
+        {/* TradingView Grouped Left Drawing Rail with Flyout Sub-Menus */}
+        <DrawingRail
+          activeTool={activeTool}
+          onSelectTool={setActiveTool}
+          magnetMode={magnetMode}
+          onToggleMagnet={() => setMagnetMode((v) => !v)}
+          stayInDrawingMode={stayInDrawingMode}
+          onToggleStayInDrawingMode={() => setStayInDrawingMode((v) => !v)}
+          hideDrawings={hideDrawings}
+          onToggleHideDrawings={handleToggleGlobalHideDrawings}
+          canUndo={(undoStackRef.current[focusedSymbol]?.length ?? 0) > 0 && historyTick >= 0}
+          canRedo={(redoStackRef.current[focusedSymbol]?.length ?? 0) > 0 && historyTick >= 0}
+          onUndo={() => handleUndoDrawing(focusedSymbol)}
+          onRedo={() => handleRedoDrawing(focusedSymbol)}
+          drawingCount={focusedSymbolDrawings.length}
+          symbol={focusedSymbol}
+          onClearAll={() => handleClearDrawings(focusedSymbol)}
+          favoriteTools={favoriteTools}
+          onToggleFavoriteTool={handleToggleFavoriteTool}
+          showFavoriteBar={showFavoriteBar}
+          onToggleShowFavoriteBar={() => setShowFavoriteBar((v) => !v)}
+        />
 
       {/* Canvas Superchart / Synchronized Multi-Chart Split Grid */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
@@ -2635,9 +2737,10 @@ export default function App() {
             {(!maximizedPaneId || maximizedPaneId === 'pane-0') && (
               <div
                 onMouseDown={() => setFocusedPaneId('pane-0')}
-                className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden bg-white dark:bg-[#121212] border ${
+                onPointerDown={() => setFocusedPaneId('pane-0')}
+                className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden bg-white dark:bg-[#121212] border transition-colors ${
                   focusedPaneId === 'pane-0'
-                    ? 'border-[#0fa981]/80'
+                    ? 'border-[#0fa981] ring-1 ring-[#0fa981]/50'
                     : 'border-[#e4e4e7] dark:border-[#242427]'
                 }`}
               >
@@ -2674,20 +2777,30 @@ export default function App() {
                     <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
                     <span className="text-[10px] font-mono text-[#71717a]">Primary</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setMaximizedPaneId((id) => (id === 'pane-0' ? null : 'pane-0'));
-                    }}
-                    title={maximizedPaneId === 'pane-0' ? 'Restore grid' : 'Maximize pane'}
-                    className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
-                  >
-                    <Maximize2 className="w-3 h-3" />
-                  </button>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <PaneEyeMenu
+                      paneLabel={`${getDisplaySymbol(dataset.symbol)} ${dataset.interval}`}
+                      hideDrawings={pane0HideDrawings}
+                      hideIndicators={pane0HideIndicators}
+                      onToggleDrawings={() => handleTogglePaneDrawings('pane-0')}
+                      onToggleIndicators={() => handleTogglePaneIndicators('pane-0')}
+                      onSetBoth={(hidden) => handleSetPaneVisibilityBoth('pane-0', hidden)}
+                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMaximizedPaneId((id) => (id === 'pane-0' ? null : 'pane-0'));
+                      }}
+                      title={maximizedPaneId === 'pane-0' ? 'Restore grid' : 'Maximize pane'}
+                      className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
                 <div className="flex-1 min-h-0 min-w-0 flex flex-col">
-                  {renderPrimaryPriceChart(true, focusedPaneId !== 'pane-0')}
+                  {renderPrimaryPriceChart(true, true)}
                 </div>
               </div>
             )}
@@ -2707,7 +2820,19 @@ export default function App() {
                   syncCrosshair={gridSync.crosshair}
                   chartSettings={chartSettings}
                   activeTool={activeTool}
-                  drawings={gridSync.drawings !== false ? drawingsMap[pane.symbol] ?? [] : []}
+                  magnetMode={magnetMode}
+                  stayInDrawingMode={stayInDrawingMode}
+                  hideDrawings={Boolean(pane.hideDrawings)}
+                  hideIndicators={Boolean(pane.hideIndicators)}
+                  onToggleHideDrawings={() => handleTogglePaneDrawings(pane.id)}
+                  onToggleHideIndicators={() => handleTogglePaneIndicators(pane.id)}
+                  onSetHideBoth={(hidden) => handleSetPaneVisibilityBoth(pane.id, hidden)}
+                  quickIndicators={quickIndicators}
+                  quickIndicatorChips={quickIndicatorChips}
+                  onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
+                  onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
+                  onRemoveQuickIndicator={handleRemoveQuickIndicator}
+                  drawings={getPaneDrawings(pane.symbol, pane.id)}
                   alerts={alerts}
                   isReplayActive={replayActive}
                   replayCutoffTime={
@@ -2799,6 +2924,19 @@ export default function App() {
                 onDoubleClick={() => setSplitRatioY(0.5)}
                 style={{ top: `calc(${(splitRatioY * 100).toFixed(2)}% - 3px)` }}
                 className="absolute left-0 right-0 h-1.5 z-20 cursor-row-resize hover:bg-[#0fa981]/50 transition-colors"
+              />
+            )}
+
+            {/* Shared Floating Quick-Favorites Drawing Tools Bar across the Chart Grid */}
+            {showFavoriteBar && (
+              <FavoriteToolsBar
+                containerRef={gridContainerRef}
+                activeTool={activeTool}
+                onSelectTool={setActiveTool}
+                favoriteTools={favoriteTools}
+                onToggleFavoriteTool={handleToggleFavoriteTool}
+                onResetFavoriteTools={handleResetFavoriteTools}
+                defaultPositionClass="top-9 right-20"
               />
             )}
           </div>
@@ -2934,6 +3072,7 @@ export default function App() {
       </div>
     </div>
   );
+};
 
   const renderPineEditor = () => (
     <PineEditor
@@ -3707,7 +3846,7 @@ export default function App() {
           {/* Undo / Redo Drawings */}
           <button
             type="button"
-            onClick={handleUndoDrawing}
+            onClick={() => handleUndoDrawing()}
             disabled={!canUndoDrawings}
             title="Undo drawing (Cmd/Ctrl+Z)"
             aria-label="Undo drawing"
@@ -3717,7 +3856,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={handleRedoDrawing}
+            onClick={() => handleRedoDrawing()}
             disabled={!canRedoDrawings}
             title="Redo drawing (Cmd/Ctrl+Shift+Z)"
             aria-label="Redo drawing"

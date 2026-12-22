@@ -165,6 +165,12 @@ export interface ChartDrawing {
   locked?: boolean;
   name?: string;
   visible?: boolean;
+  // Multi-chart grid alignment & pane scoping
+  paneId?: string;
+  time1?: number;
+  time2?: number;
+  time3?: number;
+  pointsTime?: number[];
   // Fib Retracement & Extension Settings
   fibLevels?: FibLevelDef[];
   showPrices?: boolean;
@@ -639,6 +645,8 @@ export interface ChartPaneConfig {
   chartType: ChartType;
   renkoBrickMode: RenkoBrickMode;
   renkoBrickSize: number;
+  hideDrawings?: boolean;
+  hideIndicators?: boolean;
 }
 
 export type RightDrawerTab = 'watchlist' | 'layers' | 'alerts' | null;

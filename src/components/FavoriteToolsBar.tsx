@@ -37,6 +37,7 @@ interface FavoriteToolsBarProps {
   favoriteTools: DrawingTool[];
   onToggleFavoriteTool: (tool: DrawingTool) => void;
   onResetFavoriteTools?: () => void;
+  defaultPositionClass?: string;
 }
 
 export const FavoriteToolsBar: React.FC<FavoriteToolsBarProps> = ({
@@ -46,6 +47,7 @@ export const FavoriteToolsBar: React.FC<FavoriteToolsBarProps> = ({
   favoriteTools,
   onToggleFavoriteTool,
   onResetFavoriteTools,
+  defaultPositionClass = 'top-3.5 right-24',
 }) => {
   const barRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<BarPosition | null>(() => loadSavedPosition());
@@ -240,8 +242,8 @@ export const FavoriteToolsBar: React.FC<FavoriteToolsBarProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      className={`hidden sm:flex absolute z-20 items-center gap-0.5 px-1.5 py-1.5 rounded-xl bg-white/95 dark:bg-[#18181b]/95 border border-[#e4e4e7] dark:border-[#2a2a2e] shadow-xl backdrop-blur-sm select-none ${
-        position ? '' : 'top-3.5 right-24'
+      className={`flex absolute z-30 items-center gap-0.5 px-1.5 py-1.5 rounded-xl bg-white/95 dark:bg-[#18181b]/95 border border-[#e4e4e7] dark:border-[#2a2a2e] shadow-xl backdrop-blur-sm select-none ${
+        position ? '' : defaultPositionClass
       } ${dragging ? 'ring-1 ring-[#0fa981]/50 shadow-2xl' : ''}`}
     >
       {/* Drag Handle (double-click to reset position) */}

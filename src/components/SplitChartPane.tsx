@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Maximize2, Minimize2, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, EyeOff, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import {
   TICKER_PRESETS,
   TIMEFRAME_OPTIONS,
@@ -10,18 +10,174 @@ import {
   timeframeToSeconds,
 } from '../data/marketData';
 import { getDisplaySymbol } from '../utils/marketSpecs';
+import { computeQuickIndicators } from '../utils/quickIndicators';
 import type {
   AlertRule,
+  BgColorEvent,
   ChartDrawing,
   ChartPaneConfig,
   ChartSettings,
   DateRange,
   DrawingTool,
+  HLineDef,
   MarketDataset,
+  PlotSeries,
+  PlotShapeDef,
+  QuickIndicatorInstance,
   Timeframe,
+  TradeRecord,
 } from '../types/trading';
 import { CHART_TYPE_OPTIONS, getDisplayBars } from '../utils/chartTransforms';
-import { PriceChart } from './PriceChart';
+import { PriceChart, type QuickIndicatorChip } from './PriceChart';
+
+const EMPTY_PLOTS: PlotSeries[] = [];
+const EMPTY_HLINES: HLineDef[] = [];
+const EMPTY_PLOT_SHAPES: PlotShapeDef[] = [];
+const EMPTY_BG_COLORS: BgColorEvent[] = [];
+const EMPTY_TRADES: TradeRecord[] = [];
+const EMPTY_QUICK_INDICATORS: QuickIndicatorInstance[] = [];
+const EMPTY_INDICATOR_CHIPS: QuickIndicatorChip[] = [];
+
+export interface PaneEyeMenuProps {
+  paneLabel: string;
+  hideDrawings: boolean;
+  hideIndicators: boolean;
+  onToggleDrawings: () => void;
+  onToggleIndicators: () => void;
+  onSetBoth?: (hidden: boolean) => void;
+}
+
+export const PaneEyeMenu: React.FC<PaneEyeMenuProps> = ({
+  paneLabel,
+  hideDrawings,
+  hideIndicators,
+  onToggleDrawings,
+  onToggleIndicators,
+  onSetBoth,
+}) => {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const anyHidden = hideDrawings || hideIndicators;
+  const bothHidden = hideDrawings && hideIndicators;
+
+  return (
+    <div
+      ref={menuRef}
+      className="relative"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title={
+          bothHidden
+            ? 'Drawings & indicators hidden — click to show'
+            : hideDrawings
+              ? 'Drawings hidden — click to manage visibility'
+              : hideIndicators
+                ? 'Indicators hidden — click to manage visibility'
+                : 'Hide or show drawings & indicators'
+        }
+        aria-label={`Visibility options for ${paneLabel}`}
+        aria-expanded={open}
+        className={`p-1 rounded transition-colors cursor-pointer ${
+          anyHidden
+            ? 'text-amber-500 bg-amber-500/12 hover:bg-amber-500/20'
+            : open
+              ? 'text-[#0fa981] bg-[#0fa981]/12'
+              : 'text-[#71717a] hover:text-[#111113] dark:hover:text-white'
+        }`}
+      >
+        {anyHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full mt-1 z-50 w-44 rounded-lg border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-1 text-[11px]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleDrawings();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[#18181b] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a] cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              {hideDrawings ? (
+                <EyeOff className="w-3 h-3 text-amber-500" />
+              ) : (
+                <Eye className="w-3 h-3 text-[#0fa981]" />
+              )}
+              <span>Drawings</span>
+            </span>
+            <span className={`text-[10px] font-medium ${hideDrawings ? 'text-amber-500' : 'text-[#71717a]'}`}>
+              {hideDrawings ? 'Hidden' : 'Shown'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleIndicators();
+            }}
+            className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-[#18181b] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a] cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              {hideIndicators ? (
+                <EyeOff className="w-3 h-3 text-amber-500" />
+              ) : (
+                <Eye className="w-3 h-3 text-[#0fa981]" />
+              )}
+              <span>Indicators</span>
+            </span>
+            <span className={`text-[10px] font-medium ${hideIndicators ? 'text-amber-500' : 'text-[#71717a]'}`}>
+              {hideIndicators ? 'Hidden' : 'Shown'}
+            </span>
+          </button>
+
+          {onSetBoth && (
+            <>
+              <div className="my-1 h-px bg-[#e4e4e7] dark:bg-[#262629]" />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSetBoth(!bothHidden);
+                }}
+                className="w-full px-2.5 py-1 text-left text-[10px] font-medium text-[#71717a] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#26262a] cursor-pointer"
+              >
+                {bothHidden ? 'Show all on pane' : 'Hide all on pane'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface SplitChartPaneProps {
   pane: ChartPaneConfig;
@@ -51,6 +207,18 @@ interface SplitChartPaneProps {
   backtestStartDate?: string;
   backtestEndDate?: string;
   replayRefTick?: { symbol: string; price: number; time: number } | null;
+  magnetMode?: boolean;
+  stayInDrawingMode?: boolean;
+  hideDrawings?: boolean;
+  hideIndicators?: boolean;
+  onToggleHideDrawings?: () => void;
+  onToggleHideIndicators?: () => void;
+  onSetHideBoth?: (hidden: boolean) => void;
+  quickIndicators?: QuickIndicatorInstance[];
+  quickIndicatorChips?: QuickIndicatorChip[];
+  onToggleQuickIndicatorVisible?: (id: string) => void;
+  onOpenQuickIndicatorSettings?: (id: string) => void;
+  onRemoveQuickIndicator?: (id: string) => void;
 }
 
 export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
@@ -81,6 +249,18 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   backtestStartDate = '',
   backtestEndDate = '',
   replayRefTick = null,
+  magnetMode = false,
+  stayInDrawingMode = false,
+  hideDrawings = false,
+  hideIndicators = false,
+  onToggleHideDrawings,
+  onToggleHideIndicators,
+  onSetHideBoth,
+  quickIndicators = EMPTY_QUICK_INDICATORS,
+  quickIndicatorChips = EMPTY_INDICATOR_CHIPS,
+  onToggleQuickIndicatorVisible,
+  onOpenQuickIndicatorSettings,
+  onRemoveQuickIndicator,
 }) => {
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -298,12 +478,18 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   const shortTypeLabel =
     CHART_TYPE_OPTIONS.find((o) => o.id === pane.chartType)?.shortLabel ?? 'Candles';
 
+  const quickData = useMemo(() => {
+    if (hideIndicators || quickIndicators.length === 0) return null;
+    return computeQuickIndicators(transformed.bars, quickIndicators);
+  }, [transformed.bars, quickIndicators, hideIndicators]);
+
   return (
     <div
       onMouseDown={onFocus}
+      onPointerDown={onFocus}
       className={`relative flex flex-col min-w-0 min-h-0 overflow-hidden bg-white dark:bg-[#121212] border transition-colors ${
         isFocused
-          ? 'border-[#0fa981]/80'
+          ? 'border-[#0fa981] ring-1 ring-[#0fa981]/50'
           : 'border-[#e4e4e7] dark:border-[#242427]'
       }`}
     >
@@ -348,6 +534,16 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {onToggleHideDrawings && onToggleHideIndicators && (
+            <PaneEyeMenu
+              paneLabel={`${getDisplaySymbol(pane.symbol)} ${pane.interval}`}
+              hideDrawings={hideDrawings}
+              hideIndicators={hideIndicators}
+              onToggleDrawings={onToggleHideDrawings}
+              onToggleIndicators={onToggleHideIndicators}
+              onSetBoth={onSetHideBoth}
+            />
+          )}
           <button
             type="button"
             onClick={(e) => {
@@ -395,11 +591,11 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             paneId={pane.id}
             symbol={pane.symbol}
             bars={transformed.bars}
-            plots={[]}
-            hlines={[]}
-            plotShapes={[]}
-            bgColors={[]}
-            trades={[]}
+            plots={quickData?.plots ?? EMPTY_PLOTS}
+            hlines={quickData?.hlines ?? EMPTY_HLINES}
+            plotShapes={quickData?.plotShapes ?? EMPTY_PLOT_SHAPES}
+            bgColors={quickData?.bgColors ?? EMPTY_BG_COLORS}
+            trades={EMPTY_TRADES}
             isDark={isDark}
             timeframe={pane.interval}
             isReplayActive={isReplayActive}
@@ -409,7 +605,15 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             renkoBrickLabel={brickLabel}
             chartSettings={chartSettings}
             onOpenChartSettings={onOpenChartSettings}
-            activeTool={isFocused ? activeTool : 'crosshair'}
+            activeTool={activeTool}
+            magnetMode={magnetMode}
+            stayInDrawingMode={stayInDrawingMode}
+            hideDrawings={hideDrawings}
+            quickIndicatorChips={hideIndicators ? EMPTY_INDICATOR_CHIPS : quickIndicatorChips}
+            onToggleQuickIndicatorVisible={onToggleQuickIndicatorVisible}
+            onOpenQuickIndicatorSettings={onOpenQuickIndicatorSettings}
+            onRemoveQuickIndicator={onRemoveQuickIndicator}
+            onFocus={onFocus}
             drawings={drawings}
             onAddDrawing={onAddDrawing ? (d) => onAddDrawing(pane.symbol, d) : undefined}
             onUpdateDrawing={onUpdateDrawing ? (d) => onUpdateDrawing(pane.symbol, d) : undefined}

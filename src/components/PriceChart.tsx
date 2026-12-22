@@ -156,6 +156,7 @@ interface PriceChartProps {
   hideFavoriteBar?: boolean;
   timezone?: string;
   replayTrade?: ReplayTradeContext | null;
+  onFocus?: () => void;
 }
 
 interface CameraState {
@@ -394,6 +395,70 @@ function hexAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function timeForBar(bars: OHLCVBar[], barFloat: number, tf: Timeframe): number | undefined {
+  if (bars.length === 0 || !Number.isFinite(barFloat)) return undefined;
+  const tfSec = timeframeToSeconds(tf);
+  if (barFloat <= 0) return bars[0].time + barFloat * tfSec;
+  const lastIdx = bars.length - 1;
+  if (barFloat >= lastIdx) return bars[lastIdx].time + (barFloat - lastIdx) * tfSec;
+  const i0 = Math.floor(barFloat);
+  const frac = barFloat - i0;
+  return bars[i0].time + (bars[i0 + 1].time - bars[i0].time) * frac;
+}
+
+function barForTime(bars: OHLCVBar[], ts: number, tf: Timeframe): number {
+  if (bars.length === 0 || !Number.isFinite(ts)) return 0;
+  const tfSec = Math.max(1, timeframeToSeconds(tf));
+  if (ts <= bars[0].time) return (ts - bars[0].time) / tfSec;
+  const lastIdx = bars.length - 1;
+  if (ts >= bars[lastIdx].time) return lastIdx + (ts - bars[lastIdx].time) / tfSec;
+  let lo = 0;
+  let hi = lastIdx;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].time <= ts) lo = mid;
+    else hi = mid;
+  }
+  const span = bars[hi].time - bars[lo].time;
+  return span > 0 ? lo + (ts - bars[lo].time) / span : lo;
+}
+
+function stampDrawing(
+  d: ChartDrawing,
+  bars: OHLCVBar[],
+  tf: Timeframe,
+  paneId: string
+): ChartDrawing {
+  return {
+    ...d,
+    paneId,
+    time1: timeForBar(bars, d.bar1, tf) ?? d.time1,
+    time2: timeForBar(bars, d.bar2, tf) ?? d.time2,
+    time3: typeof d.bar3 === 'number' ? (timeForBar(bars, d.bar3, tf) ?? d.time3) : d.time3,
+    pointsTime: d.points
+      ? d.points.map((p) => timeForBar(bars, p.bar, tf) ?? 0)
+      : d.pointsTime,
+  };
+}
+
+function projectDrawing(
+  d: ChartDrawing,
+  bars: OHLCVBar[],
+  tf: Timeframe,
+  paneId: string
+): ChartDrawing {
+  if (bars.length === 0 || d.paneId === paneId || typeof d.time1 !== 'number') return d;
+  const bar1 = barForTime(bars, d.time1, tf);
+  const bar2 = typeof d.time2 === 'number' ? barForTime(bars, d.time2, tf) : d.bar2;
+  const bar3 = typeof d.time3 === 'number' ? barForTime(bars, d.time3, tf) : d.bar3;
+  const points =
+    d.points && d.pointsTime && d.pointsTime.length === d.points.length
+      ? d.points.map((p, idx) => ({ bar: barForTime(bars, d.pointsTime![idx], tf), price: p.price }))
+      : d.points;
+  return { ...d, bar1, bar2, bar3, points };
+}
+
+
 export const PriceChart: React.FC<PriceChartProps> = ({
   symbol,
   bars,
@@ -453,6 +518,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   hideFavoriteBar = false,
   timezone = 'UTC',
   replayTrade = null,
+  onFocus,
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -553,14 +619,21 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     strategyTitle,
     timezone,
     replayTrade,
+    onFocus,
   });
 
   const overlayPlots = useMemo(() => plots.filter((p) => p.overlay), [plots]);
-  const bgMap = useMemo(() => {
+  const bgMapRef = useRef<Map<number, string>>(new Map());
+  bgMapRef.current = useMemo(() => {
     const map = new Map<number, string>();
     for (const ev of bgColors) map.set(ev.barIndex, ev.color);
     return map;
   }, [bgColors]);
+
+  const projectedDrawings = useMemo(
+    () => drawings.map((d) => projectDrawing(d, bars, timeframe, paneId)),
+    [drawings, bars, timeframe, paneId]
+  );
 
   dataRef.current = {
     symbol,
@@ -573,7 +646,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     isDark,
     focusedTradeId,
     activeTool,
-    drawings,
+    drawings: projectedDrawings,
     timeframe,
     isLiveTicking,
     isReplayActive,
@@ -599,6 +672,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     strategyTitle,
     timezone,
     replayTrade,
+    onFocus,
   };
 
   // Compute plot coordinates from current camera (pure, zero React state)
@@ -925,9 +999,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     // 2b. Background regime shading
-    if (bgMap.size > 0) {
+    const activeBgMap = bgMapRef.current;
+    if (activeBgMap.size > 0) {
       for (let i = g.iStart; i <= g.iEnd; i++) {
-        const c = bgMap.get(i);
+        const c = activeBgMap.get(i);
         if (!c) continue;
         ctx.fillStyle = c;
         ctx.fillRect(g.xAt(i) - g.stepX / 2, PAD_TOP, Math.ceil(g.stepX) + 1, g.priceH);
@@ -1166,22 +1241,22 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     // 9. Persistent User Drawings (rendered crisp inside clip area; badges rendered unclipped below)
+    const commonRc = {
+      ctx,
+      isDark: dark,
+      w: g.w,
+      h: g.h,
+      padLeft: PAD_LEFT,
+      padRight: PAD_RIGHT,
+      padTop: PAD_TOP,
+      priceH: g.priceH,
+      xAt: g.xAt,
+      yAt: g.yAt,
+      formatPrice,
+      formatBarDate: formatBarDateAt,
+      bars: bArr,
+    };
     if (!hideAll) {
-      const commonRc = {
-        ctx,
-        isDark: dark,
-        w: g.w,
-        h: g.h,
-        padLeft: PAD_LEFT,
-        padRight: PAD_RIGHT,
-        padTop: PAD_TOP,
-        priceH: g.priceH,
-        xAt: g.xAt,
-        yAt: g.yAt,
-        formatPrice,
-        formatBarDate: formatBarDateAt,
-        bars: bArr,
-      };
       for (const d of dArr) {
         if (d.visible === false) continue;
         if (d.type === 'hline' || d.type === 'hray' || d.type === 'vline' || d.type === 'crossline') continue;
@@ -1192,8 +1267,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           isDraft: false,
         });
       }
+    }
 
-      // Live Draft Drawing Preview
+    // Live Draft Drawing Preview (always visible while placing a drawing)
+    {
       const hover = hoverRef.current;
       const draft = draftRef.current;
       if (dragRef.current.kind === 'brush' && dragRef.current.points.length > 1) {
@@ -2343,7 +2420,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.fillText(dateTxt, bx + dw / 2, g.h - PAD_BOTTOM / 2);
       }
     }
-  }, [bgMap, getCoords, formatBarDateAt]);
+  }, [getCoords, formatBarDateAt]);
 
   const scheduleRender = useCallback(() => {
     if (rafIdRef.current !== null) return;
@@ -2352,6 +2429,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       renderCanvas();
     });
   }, [renderCanvas]);
+  const scheduleRenderRef = useRef(scheduleRender);
+  scheduleRenderRef.current = scheduleRender;
 
   // Kinetic inertia loop
   const startInertia = useCallback((initialVx: number) => {
@@ -2463,14 +2542,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     scheduleRender();
   }, [timezone, scheduleRender]);
 
-  // Clear draft when tool changes
+  // Clear draft only when the active drawing tool actually changes (never on unrelated re-renders!)
   useEffect(() => {
     draftRef.current = null;
     pathPointsRef.current = [];
     if (activeTool !== 'measure' && activeTool !== 'crosshair') measureRef.current = null;
     if (activeTool !== 'crosshair') setSelectedId(null);
-    scheduleRender();
-  }, [activeTool, scheduleRender]);
+    scheduleRenderRef.current();
+  }, [activeTool]);
 
   // Focus clicked trade from trade table
   useEffect(() => {
@@ -2493,7 +2572,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Focus clicked drawing from Object Tree panel
   useEffect(() => {
     if (!focusedDrawingId || bars.length === 0) return;
-    const d = drawings.find((item) => item.id === focusedDrawingId);
+    const d = projectedDrawings.find((item) => item.id === focusedDrawingId);
     if (!d) return;
     setSelectedId(d.id);
     stopInertia();
@@ -2512,7 +2591,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     setAutoScale(true);
     scheduleRender();
     onClearFocusedDrawing?.();
-  }, [focusedDrawingId, drawings, bars.length, scheduleRender, stopInertia, onClearFocusedDrawing]);
+  }, [focusedDrawingId, projectedDrawings, bars.length, scheduleRender, stopInertia, onClearFocusedDrawing]);
 
   // Subscribe to sibling split-grid pane crosshair broadcasts
   useEffect(() => {
@@ -2661,9 +2740,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return { barFloat, barIdx, price, snapped };
   }, [getCoords]);
 
+  const emitUpdateDrawing = useCallback((d: ChartDrawing) => {
+    const stamped = stampDrawing(d, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId);
+    dataRef.current.onUpdateDrawing?.(stamped);
+  }, []);
+
   const commitDrawing = useCallback((d: ChartDrawing) => {
-    dataRef.current.onAddDrawing?.(d);
-    setSelectedId(d.id);
+    const stamped = stampDrawing(d, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId);
+    dataRef.current.onAddDrawing?.(stamped);
+    setSelectedId(stamped.id);
     if (!dataRef.current.stayInDrawingMode) {
       dataRef.current.onFinishTool?.();
     }
@@ -2671,6 +2756,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   commitDrawingRef.current = commitDrawing;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    dataRef.current.onFocus?.();
     if (e.button !== 0 && e.button !== 1) return;
     stopInertia();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -3269,7 +3355,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             ? o.price3 + dp
             : o.price3,
       };
-      dataRef.current.onUpdateDrawing?.(updated);
+      dataRef.current.onUpdateDrawing?.(
+        stampDrawing(updated, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId)
+      );
       scheduleRender();
       return;
     }
@@ -3319,7 +3407,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           updated.price3 = pt.price;
         }
       }
-      dataRef.current.onUpdateDrawing?.(updated);
+      dataRef.current.onUpdateDrawing?.(
+        stampDrawing(updated, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId)
+      );
       scheduleRender();
       return;
     }
@@ -3590,8 +3680,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   };
 
   const selectedDrawing = useMemo(
-    () => (selectedId ? drawings.find((d) => d.id === selectedId) ?? null : null),
-    [selectedId, drawings]
+    () => (selectedId ? projectedDrawings.find((d) => d.id === selectedId) ?? null : null),
+    [selectedId, projectedDrawings]
   );
 
   const safeLegendIdx = Math.max(0, Math.min(bars.length - 1, legendIdx));
@@ -3606,6 +3696,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   return (
     <div
       ref={containerRef}
+      onMouseDown={() => dataRef.current.onFocus?.()}
       className={`relative flex-1 h-full w-full ${compact ? 'min-h-0' : 'min-h-[260px]'} bg-white dark:bg-[#121212] select-none overflow-hidden touch-none`}
     >
       {/* Top-Left Minimal Legend (Vela-style symbol badge + inline OHLC + collapsible chips) */}
@@ -3810,14 +3901,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
       {/* Floating TradingView Drawing Property Toolbar when a drawing is selected */}
       {selectedDrawing && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white/95 dark:bg-[#1a1a1d]/95 shadow-2xl">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-16px)] overflow-x-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white/95 dark:bg-[#1a1a1d]/95 shadow-2xl">
           {/* Color swatches */}
           <div className="flex items-center gap-1">
             {DRAWING_COLORS.map((col) => (
               <button
                 key={col}
                 type="button"
-                onClick={() => onUpdateDrawing?.({ ...selectedDrawing, color: col })}
+                onClick={() => emitUpdateDrawing({ ...selectedDrawing, color: col })}
                 title={`Color ${col}`}
                 className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
                   selectedDrawing.color === col ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110' : 'hover:scale-110'
@@ -3835,7 +3926,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               <button
                 key={wVal}
                 type="button"
-                onClick={() => onUpdateDrawing?.({ ...selectedDrawing, lineWidth: wVal })}
+                onClick={() => emitUpdateDrawing({ ...selectedDrawing, lineWidth: wVal })}
                 title={`${wVal}px stroke`}
                 className={`px-1.5 py-0.5 text-[10px] font-mono rounded cursor-pointer ${
                   (selectedDrawing.lineWidth ?? 2) === wVal
@@ -3856,7 +3947,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               <button
                 key={st}
                 type="button"
-                onClick={() => onUpdateDrawing?.({ ...selectedDrawing, lineStyle: st })}
+                onClick={() => emitUpdateDrawing({ ...selectedDrawing, lineStyle: st })}
                 title={`${st} line`}
                 className={`px-1.5 py-0.5 text-[10px] capitalize rounded cursor-pointer ${
                   (selectedDrawing.lineStyle ?? 'solid') === st
@@ -3873,7 +3964,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           {selectedDrawing.type === 'trendline' && (
             <button
               type="button"
-              onClick={() => onUpdateDrawing?.({ ...selectedDrawing, extendRight: !selectedDrawing.extendRight })}
+              onClick={() => emitUpdateDrawing({ ...selectedDrawing, extendRight: !selectedDrawing.extendRight })}
               title="Extend right"
               className={`p-1 rounded cursor-pointer ${
                 selectedDrawing.extendRight
@@ -3896,7 +3987,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
               onClick={() => {
                 const cur = selectedDrawing.fillOpacity ?? 0.14;
                 const next = cur < 0.12 ? 0.15 : cur < 0.28 ? 0.34 : 0.06;
-                onUpdateDrawing?.({ ...selectedDrawing, fillOpacity: next });
+                emitUpdateDrawing({ ...selectedDrawing, fillOpacity: next });
               }}
               title="Cycle fill opacity"
               className="px-1.5 py-0.5 text-[10px] font-mono rounded text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] hover:text-[#121212] dark:hover:text-white cursor-pointer"
@@ -3932,7 +4023,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           {/* Lock / Unlock */}
           <button
             type="button"
-            onClick={() => onUpdateDrawing?.({ ...selectedDrawing, locked: !selectedDrawing.locked })}
+            onClick={() => emitUpdateDrawing({ ...selectedDrawing, locked: !selectedDrawing.locked })}
             title={selectedDrawing.locked ? 'Unlock drawing' : 'Lock drawing'}
             className={`p-1 rounded cursor-pointer ${
               selectedDrawing.locked
@@ -4017,8 +4108,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter' && textModal.value.trim()) {
                 if (textModal.editingId) {
-                  const orig = drawings.find((d) => d.id === textModal.editingId);
-                  if (orig) onUpdateDrawing?.({ ...orig, text: textModal.value.trim() });
+                  const orig = projectedDrawings.find((d) => d.id === textModal.editingId);
+                  if (orig) emitUpdateDrawing({ ...orig, text: textModal.value.trim() });
                 } else {
                   commitDrawing({
                     id: `d-${Date.now()}`,
@@ -4044,8 +4135,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             onClick={() => {
               if (textModal.value.trim()) {
                 if (textModal.editingId) {
-                  const orig = drawings.find((d) => d.id === textModal.editingId);
-                  if (orig) onUpdateDrawing?.({ ...orig, text: textModal.value.trim() });
+                  const orig = projectedDrawings.find((d) => d.id === textModal.editingId);
+                  if (orig) emitUpdateDrawing({ ...orig, text: textModal.value.trim() });
                 } else {
                   commitDrawing({
                     id: `d-${Date.now()}`,
@@ -4073,7 +4164,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         <DrawingSettingsModal
           drawing={editingDrawing}
           onUpdate={(updated) => {
-            onUpdateDrawing?.(updated);
+            emitUpdateDrawing(updated);
             setEditingDrawing(updated);
           }}
           onDelete={(id) => {
