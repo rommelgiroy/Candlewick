@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Plus, RotateCcw, Trash2, X, ChevronDown, Bookmark, Save } from 'lucide-react';
 import type { ChartDrawing, FibLevelDef } from '../types/trading';
 import {
   DEFAULT_FIB_EXT_LEVELS,
@@ -7,6 +7,13 @@ import {
   DRAWING_COLORS,
   getStopPrice,
 } from './chartDrawings';
+import {
+  getDrawingTemplates,
+  saveDrawingTemplate,
+  deleteDrawingTemplate,
+  saveDrawingDefault,
+  getDrawingDefault,
+} from '../utils/drawingTemplates';
 
 interface DrawingSettingsModalProps {
   drawing: ChartDrawing;
@@ -59,6 +66,10 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   formatPrice = (p: number) => (Number.isFinite(p) ? p.toFixed(2) : '—'),
 }) => {
   const [activeTab, setActiveTab] = useState<'style' | 'coords' | 'inputs'>('style');
+  const [showTemplateMenu, setShowTemplateMenu] = useState(false);
+  const [showSaveAsModal, setShowSaveAsModal] = useState(false);
+  const [templateNameInput, setTemplateNameInput] = useState('');
+  const [templates, setTemplates] = useState(() => getDrawingTemplates(drawing.type));
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -742,8 +753,87 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
+        <div className="relative flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <div className="flex items-center gap-1.5">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowTemplateMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#e4e4e7] dark:bg-[#262629] text-[#121212] dark:text-white rounded hover:bg-[#d4d4d8] dark:hover:bg-[#323236] cursor-pointer"
+              >
+                <Bookmark className="w-3.5 h-3.5 text-[#2962ff]" />
+                <span>Template</span>
+                <ChevronDown className="w-3 h-3 opacity-60" />
+              </button>
+              {showTemplateMenu && (
+                <div className="absolute bottom-full left-0 mb-1 w-56 bg-white dark:bg-[#1e1e24] border border-[#e4e4e7] dark:border-[#323236] rounded-lg shadow-xl z-50 py-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowTemplateMenu(false);
+                      setShowSaveAsModal(true);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] text-[#121212] dark:text-white cursor-pointer"
+                  >
+                    Save As...
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveDrawingDefault(drawing.type, drawing);
+                      setShowTemplateMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] text-[#121212] dark:text-white cursor-pointer"
+                  >
+                    Remember as Default
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const def = getDrawingDefault(drawing.type);
+                      if (def && Object.keys(def).length > 0) {
+                        onUpdate({ ...drawing, ...def });
+                      }
+                      setShowTemplateMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] text-[#121212] dark:text-white cursor-pointer"
+                  >
+                    Apply Default
+                  </button>
+                  {templates.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-[#e4e4e7] dark:border-[#323236]" />
+                      <div className="px-3 py-1 text-[10px] uppercase font-semibold text-[#7a7a82]">Saved Templates</div>
+                      {templates.map((t) => (
+                        <div key={t.name} className="flex items-center justify-between px-3 py-1.5 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] group">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdate({ ...drawing, ...t.settings });
+                              setShowTemplateMenu(false);
+                            }}
+                            className="text-left flex-1 text-[#121212] dark:text-white truncate cursor-pointer"
+                          >
+                            {t.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteDrawingTemplate(drawing.type, t.name);
+                              setTemplates(getDrawingTemplates(drawing.type));
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-0.5 text-[#e53945] hover:bg-[#e53945]/10 rounded cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -795,6 +885,57 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             Done
           </button>
         </div>
+
+        {/* Save As Template Modal */}
+        {showSaveAsModal && (
+          <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/50 p-4" onClick={() => setShowSaveAsModal(false)}>
+            <div className="w-full max-w-sm bg-white dark:bg-[#18181a] border border-[#e4e4e7] dark:border-[#262629] rounded-lg p-4 shadow-2xl space-y-3" onClick={(e) => e.stopPropagation()}>
+              <h3 className="text-sm font-semibold text-[#121212] dark:text-white">Save Drawing Template</h3>
+              <input
+                type="text"
+                placeholder="Template name..."
+                value={templateNameInput}
+                onChange={(e) => setTemplateNameInput(e.target.value)}
+                className="w-full px-3 py-2 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && templateNameInput.trim()) {
+                    saveDrawingTemplate(drawing.type, templateNameInput.trim(), drawing);
+                    saveDrawingDefault(drawing.type, drawing);
+                    setTemplates(getDrawingTemplates(drawing.type));
+                    setTemplateNameInput('');
+                    setShowSaveAsModal(false);
+                  }
+                }}
+              />
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSaveAsModal(false)}
+                  className="px-3 py-1.5 text-xs text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!templateNameInput.trim()}
+                  onClick={() => {
+                    if (templateNameInput.trim()) {
+                      saveDrawingTemplate(drawing.type, templateNameInput.trim(), drawing);
+                      saveDrawingDefault(drawing.type, drawing);
+                      setTemplates(getDrawingTemplates(drawing.type));
+                      setTemplateNameInput('');
+                      setShowSaveAsModal(false);
+                    }
+                  }}
+                  className="px-4 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded disabled:opacity-50 cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

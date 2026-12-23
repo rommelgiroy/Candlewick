@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   ChevronDown,
   Download,
   FilePlus2,
@@ -92,6 +91,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
   }, [showNewMenu]);
 
   const lines = useMemo(() => code.split('\n'), [code]);
+  const isEmpty = useMemo(() => !code || code.trim().length === 0, [code]);
   const highlightedLines = useMemo(
     () => lines.map((line) => highlightPineLine(line)),
     [lines]
@@ -157,7 +157,9 @@ export const PineEditor: React.FC<PineEditorProps> = ({
     // Save on Cmd/Ctrl + S
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
-      onSave();
+      if (!isEmpty) {
+        onSave();
+      }
       return;
     }
 
@@ -277,28 +279,10 @@ export const PineEditor: React.FC<PineEditorProps> = ({
                   <LineChart className="w-4 h-4 text-[#2962ff] mt-0.5 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold text-[#121212] dark:text-white">
-                      New Indicator (Overlay)
+                      Indicator
                     </div>
                     <div className="text-[10px] text-[#7a7a82]">
                       Plots directly on price candles
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowNewMenu(false);
-                    onNewIndicator(false);
-                  }}
-                  className="w-full px-3 py-2 flex items-start gap-2.5 text-left hover:bg-[#f4f4f6] dark:hover:bg-[#262629] cursor-pointer"
-                >
-                  <Activity className="w-4 h-4 text-[#a855f7] mt-0.5 shrink-0" />
-                  <div>
-                    <div className="text-xs font-semibold text-[#121212] dark:text-white">
-                      New Indicator (Oscillator)
-                    </div>
-                    <div className="text-[10px] text-[#7a7a82]">
-                      Opens in sub-pane below chart
                     </div>
                   </div>
                 </button>
@@ -314,7 +298,7 @@ export const PineEditor: React.FC<PineEditorProps> = ({
                   <TrendingUp className="w-4 h-4 text-[#0fa981] mt-0.5 shrink-0" />
                   <div>
                     <div className="text-xs font-semibold text-[#121212] dark:text-white">
-                      New Strategy
+                      Strategy
                     </div>
                     <div className="text-[10px] text-[#7a7a82]">
                       Backtestable entry &amp; exit rules
@@ -353,14 +337,21 @@ export const PineEditor: React.FC<PineEditorProps> = ({
           <button
             type="button"
             onClick={onSave}
-            title="Save strategy (Cmd/Ctrl+S)"
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={isEmpty || (!isBuiltIn && !isDirty)}
+            title={
+              isEmpty
+                ? 'Cannot save empty script'
+                : !isBuiltIn && !isDirty
+                  ? 'No changes to save'
+                  : 'Save strategy (Cmd/Ctrl+S)'
+            }
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
             <span>Save</span>
           </button>
 
-          {!isBuiltIn && onDelete && (
+          {onDelete && (
             confirmDelete ? (
               <div className="inline-flex items-center gap-1 shrink-0">
                 <button
@@ -385,8 +376,8 @@ export const PineEditor: React.FC<PineEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                title={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
-                aria-label={`Delete custom ${isIndicator ? 'indicator' : 'strategy'}`}
+                title={`Delete ${isIndicator ? 'indicator' : 'strategy'}`}
+                aria-label={`Delete ${isIndicator ? 'indicator' : 'strategy'}`}
                 className="p-1.5 text-slate-500 hover:text-[#e53945] hover:bg-[#e53945]/10 rounded-md transition-colors shrink-0 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -585,12 +576,13 @@ export const PineEditor: React.FC<PineEditorProps> = ({
             onKeyDown={handleKeyDown}
             onClick={updateCursorPosition}
             onKeyUp={updateCursorPosition}
+            placeholder="Write Pine Script v6 code or select a strategy..."
             spellCheck={false}
             autoCapitalize="off"
             autoComplete="off"
             autoCorrect="off"
             aria-label="Pine Script strategy code editor"
-            className="pine-editor-layer absolute inset-0 w-full h-full m-0 resize-none bg-transparent text-transparent caret-sky-600 dark:caret-sky-400 focus:outline-none overflow-auto selection:bg-sky-500/25"
+            className="pine-editor-layer absolute inset-0 w-full h-full m-0 resize-none bg-transparent text-transparent caret-sky-600 dark:caret-sky-400 placeholder:text-[#9598a1] dark:placeholder:text-[#5c6270] focus:outline-none overflow-auto selection:bg-sky-500/25"
           />
         </div>
       </div>

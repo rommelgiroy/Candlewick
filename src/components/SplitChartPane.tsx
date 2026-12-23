@@ -407,8 +407,18 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
     if (!isLiveActive || isReplayActive) return;
     const intervalMs = isCryptoPair(pane.symbol) ? 20000 : 45000;
     const timer = window.setInterval(() => {
-      fetchMarketDataset(pane.symbol, pane.interval, range, pane.exchange)
-        .then((next) => setDataset(next))
+      fetchMarketDataset(pane.symbol, pane.interval, range, pane.exchange, undefined, 200)
+        .then((fresh) => {
+          setDataset((prev) => {
+            if (!prev || prev.symbol !== fresh.symbol || prev.interval !== fresh.interval || prev.bars.length <= fresh.bars.length) {
+              return fresh;
+            }
+            const firstFreshTime = fresh.bars[0]?.time ?? Infinity;
+            const keptHead = prev.bars.filter((b) => b.time < firstFreshTime);
+            const merged = [...keptHead, ...fresh.bars];
+            return { ...prev, bars: merged.length > 5000 ? merged.slice(-5000) : merged };
+          });
+        })
         .catch(() => {
           // silently retain current candles
         });

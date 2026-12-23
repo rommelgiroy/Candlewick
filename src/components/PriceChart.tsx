@@ -27,6 +27,12 @@ import type {
   DrawingTool,
   HLineDef,
   OHLCVBar,
+  PineBoxDef,
+  PineFillDef,
+  PineLabelDef,
+  PineLineDef,
+  PineLineFillDef,
+  PinePolylineDef,
   PlotSeries,
   PlotShapeDef,
   ReplayTradeContext,
@@ -49,6 +55,7 @@ import { getSymbolBadgeStyle } from './SymbolSearchModal';
 import { getDrawingAlertPrice } from '../utils/alertEngine';
 import { crosshairBus } from '../utils/crosshairBus';
 import { formatBarDateInTz } from '../utils/timezone';
+import { applyDrawingDefault } from '../utils/drawingTemplates';
 
 export interface QuickIndicatorChip {
   id: string;
@@ -104,6 +111,13 @@ interface PriceChartProps {
   hlines: HLineDef[];
   plotShapes: PlotShapeDef[];
   bgColors: BgColorEvent[];
+  fills?: PineFillDef[];
+  polylines?: PinePolylineDef[];
+  lines?: PineLineDef[];
+  boxes?: PineBoxDef[];
+  labels?: PineLabelDef[];
+  lineFills?: PineLineFillDef[];
+  barColors?: BgColorEvent[];
   trades: TradeRecord[];
   isDark: boolean;
   focusedTradeId?: number | null;
@@ -177,6 +191,7 @@ type DragMode =
   | { kind: 'drawing-move'; id: string; startBar: number; startPrice: number; orig: ChartDrawing }
   | { kind: 'drawing-handle'; id: string; part: DrawingHitPart; orig: ChartDrawing }
   | { kind: 'brush'; points: Array<{ bar: number; price: number }> }
+  | { kind: 'drawing-drag'; type: Exclude<DrawingTool, 'crosshair' | 'measure'>; startX: number; startY: number; moved: boolean; bar1: number; price1: number; bar2: number; price2: number }
   | { kind: 'position-sl' | 'position-tp'; posId: number; currentPrice: number }
   | { kind: 'pending-limit'; orderId: number; currentPrice: number }
   | {
@@ -188,6 +203,81 @@ type DragMode =
       origHeight: number;
       origPrevHeight: number | null;
     };
+
+const TWO_POINT_DRAG_TOOLS = new Set<DrawingTool>([
+  'trendline',
+  'ray',
+  'extline',
+  'arrow',
+  'rect',
+  'ellipse',
+  'fib',
+  'pricerange',
+  'daterange',
+  'datepricerange',
+  'longpos',
+  'shortpos',
+  'posforecast',
+  'barspattern',
+  'ghostfeed',
+  'frvp',
+]);
+
+function buildTwoPointDrawing(
+  id: string,
+  type: Exclude<DrawingTool, 'crosshair' | 'measure'>,
+  bar1: number,
+  price1: number,
+  bar2: number,
+  price2: number,
+  bars: OHLCVBar[],
+  capturePattern = true
+): ChartDrawing {
+  const isLongShort = type === 'longpos' || type === 'shortpos';
+  const dDist = Math.abs(price2 - price1) || Math.abs(price1) * 0.015;
+  const isBarsPattern = type === 'barspattern';
+  const patternBars =
+    isBarsPattern && capturePattern ? capturePatternSnapshot(bars, bar1, bar2) : undefined;
+  const endBarMax = Math.max(bar1, bar2);
+  const barEndIdx = Math.max(0, Math.min(bars.length - 1, Math.round(endBarMax)));
+  const destPrice =
+    isBarsPattern && bars[barEndIdx] ? bars[barEndIdx].close : price2;
+  return {
+    id,
+    type,
+    bar1,
+    price1,
+    bar2,
+    price2,
+    bar3: isBarsPattern ? Math.round(endBarMax) + 2 : undefined,
+    price3: isLongShort
+      ? type === 'longpos'
+        ? price1 - dDist * 0.5
+        : price1 + dDist * 0.5
+      : isBarsPattern
+        ? destPrice
+        : undefined,
+    patternBars,
+    profileRows: type === 'frvp' ? 24 : undefined,
+    showValueArea: type === 'frvp' ? true : undefined,
+    valueAreaPct: type === 'frvp' ? 70 : undefined,
+    color:
+      type === 'rect' || type === 'longpos' || type === 'pricerange'
+        ? '#0fa981'
+        : type === 'shortpos'
+          ? '#e53945'
+          : type === 'posforecast'
+            ? price2 >= price1
+              ? '#0fa981'
+              : '#e53945'
+            : type === 'ellipse'
+              ? '#ab47bc'
+              : '#2962ff',
+    lineWidth: 2,
+    lineStyle: 'solid',
+    fillOpacity: 0.15,
+  };
+}
 
 interface OscPaneGroup {
   id: string;
@@ -466,6 +556,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   hlines,
   plotShapes,
   bgColors,
+  fills,
+  polylines,
+  lines,
+  boxes,
+  labels,
+  lineFills,
+  barColors,
   trades,
   isDark,
   focusedTradeId,
@@ -589,6 +686,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     hlines,
     plotShapes,
     bgColors,
+    fills,
+    polylines,
+    lines,
+    boxes,
+    labels,
+    lineFills,
+    barColors,
     trades,
     isDark,
     focusedTradeId,
@@ -630,6 +734,15 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     return map;
   }, [bgColors]);
 
+  const barColorMapRef = useRef<Map<number, string>>(new Map());
+  barColorMapRef.current = useMemo(() => {
+    const map = new Map<number, string>();
+    if (barColors) {
+      for (const ev of barColors) map.set(ev.barIndex, ev.color);
+    }
+    return map;
+  }, [barColors]);
+
   const projectedDrawings = useMemo(
     () => drawings.map((d) => projectDrawing(d, bars, timeframe, paneId)),
     [drawings, bars, timeframe, paneId]
@@ -642,6 +755,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     hlines,
     plotShapes,
     bgColors,
+    fills,
+    polylines,
+    lines,
+    boxes,
+    labels,
+    lineFills,
+    barColors,
     trades,
     isDark,
     focusedTradeId,
@@ -839,6 +959,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       plots: pArr,
       hlines: hArr,
       plotShapes: psArr,
+      fills: fillArr,
+      polylines: polyArr,
+      lines: lineArr,
+      boxes: boxArr,
+      labels: labelArr,
+      lineFills: lineFillArr,
       trades: trArr,
       isDark: dark,
       focusedTradeId: focusId,
@@ -1015,78 +1141,199 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         cType === 'renko'
           ? Math.max(2, Math.min(22, g.stepX * 0.96))
           : Math.max(1, Math.min(18, g.stepX * 0.72));
-      for (let i = g.iStart; i <= g.iEnd; i++) {
-        const b = bArr[i];
-        const x = g.xAt(i);
-        const col = b.close >= b.open ? bull : bear;
-        if (cType !== 'renko') {
+      const activeBarColors = barColorMapRef.current;
+      if (g.stepX < 0.75 && cType !== 'renko') {
+        let curPx = -Infinity;
+        let bOpen = 0;
+        let bHigh = -Infinity;
+        let bLow = Infinity;
+        let bClose = 0;
+        let bCol = '';
+        const flushBucket = () => {
+          if (curPx === -Infinity) return;
+          ctx.strokeStyle = bCol;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(curPx + 0.5, g.yAt(bHigh));
+          ctx.lineTo(curPx + 0.5, g.yAt(bLow));
+          ctx.stroke();
+          const yO = g.yAt(bOpen);
+          const yC = g.yAt(bClose);
+          ctx.fillStyle = bCol;
+          ctx.fillRect(curPx, Math.min(yO, yC), 1, Math.max(1, Math.abs(yC - yO)));
+        };
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const px = Math.floor(g.xAt(i));
+          const col = activeBarColors.get(i) ?? (b.close >= b.open ? bull : bear);
+          if (px !== curPx) {
+            flushBucket();
+            curPx = px;
+            bOpen = b.open;
+            bHigh = b.high;
+            bLow = b.low;
+            bClose = b.close;
+            bCol = col;
+          } else {
+            if (b.high > bHigh) bHigh = b.high;
+            if (b.low < bLow) bLow = b.low;
+            bClose = b.close;
+            bCol = activeBarColors.get(i) ?? (bClose >= bOpen ? bull : bear);
+          }
+        }
+        flushBucket();
+      } else {
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const x = g.xAt(i);
+          const col = activeBarColors.get(i) ?? (b.close >= b.open ? bull : bear);
+          if (cType !== 'renko') {
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(Math.round(x) + 0.5, g.yAt(b.high));
+            ctx.lineTo(Math.round(x) + 0.5, g.yAt(b.low));
+            ctx.stroke();
+          }
+
+          const yO = g.yAt(b.open);
+          const yC = g.yAt(b.close);
+          const top = Math.min(yO, yC);
+          const bh = Math.max(1.2, Math.abs(yC - yO));
+          ctx.fillStyle = col;
+          ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+          if (cType === 'renko') {
+            ctx.strokeStyle = dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.5)';
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(x - bodyW / 2, top, bodyW, bh);
+          }
+        }
+      }
+    } else if (cType === 'hollow') {
+      const bodyW = Math.max(1.5, Math.min(18, g.stepX * 0.72));
+      const activeBarColors = barColorMapRef.current;
+      if (g.stepX < 0.75) {
+        let curPx = -Infinity;
+        let bOpen = 0;
+        let bHigh = -Infinity;
+        let bLow = Infinity;
+        let bClose = 0;
+        let bCol = '';
+        const flushBucket = () => {
+          if (curPx === -Infinity) return;
+          ctx.strokeStyle = bCol;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(curPx + 0.5, g.yAt(bHigh));
+          ctx.lineTo(curPx + 0.5, g.yAt(bLow));
+          ctx.stroke();
+        };
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const px = Math.floor(g.xAt(i));
+          const prevClose = i > 0 ? bArr[i - 1].close : b.open;
+          const col = activeBarColors.get(i) ?? (b.close >= prevClose ? bull : bear);
+          if (px !== curPx) {
+            flushBucket();
+            curPx = px;
+            bOpen = b.open;
+            bHigh = b.high;
+            bLow = b.low;
+            bClose = b.close;
+            bCol = col;
+          } else {
+            if (b.high > bHigh) bHigh = b.high;
+            if (b.low < bLow) bLow = b.low;
+            bClose = b.close;
+            bCol = activeBarColors.get(i) ?? (bClose >= bOpen ? bull : bear);
+          }
+        }
+        flushBucket();
+      } else {
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const prevClose = i > 0 ? bArr[i - 1].close : b.open;
+          const isUpCandle = b.close >= b.open;
+          const col = activeBarColors.get(i) ?? (b.close >= prevClose ? bull : bear);
+          const x = g.xAt(i);
           ctx.strokeStyle = col;
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.moveTo(Math.round(x) + 0.5, g.yAt(b.high));
           ctx.lineTo(Math.round(x) + 0.5, g.yAt(b.low));
           ctx.stroke();
-        }
 
-        const yO = g.yAt(b.open);
-        const yC = g.yAt(b.close);
-        const top = Math.min(yO, yC);
-        const bh = Math.max(1.2, Math.abs(yC - yO));
-        ctx.fillStyle = col;
-        ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
-        if (cType === 'renko') {
-          ctx.strokeStyle = dark ? 'rgba(0,0,0,0.35)' : 'rgba(255,255,255,0.5)';
-          ctx.lineWidth = 0.75;
-          ctx.strokeRect(x - bodyW / 2, top, bodyW, bh);
-        }
-      }
-    } else if (cType === 'hollow') {
-      const bodyW = Math.max(1.5, Math.min(18, g.stepX * 0.72));
-      for (let i = g.iStart; i <= g.iEnd; i++) {
-        const b = bArr[i];
-        const prevClose = i > 0 ? bArr[i - 1].close : b.open;
-        const isUpCandle = b.close >= b.open;
-        const col = b.close >= prevClose ? bull : bear;
-        const x = g.xAt(i);
-        ctx.strokeStyle = col;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(Math.round(x) + 0.5, g.yAt(b.high));
-        ctx.lineTo(Math.round(x) + 0.5, g.yAt(b.low));
-        ctx.stroke();
-
-        const yO = g.yAt(b.open);
-        const yC = g.yAt(b.close);
-        const top = Math.min(yO, yC);
-        const bh = Math.max(1.4, Math.abs(yC - yO));
-        if (isUpCandle) {
-          ctx.fillStyle = bg;
-          ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 1.25;
-          ctx.strokeRect(x - bodyW / 2 + 0.5, top + 0.5, Math.max(1, bodyW - 1), Math.max(1, bh - 1));
-        } else {
-          ctx.fillStyle = col;
-          ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+          const yO = g.yAt(b.open);
+          const yC = g.yAt(b.close);
+          const top = Math.min(yO, yC);
+          const bh = Math.max(1.4, Math.abs(yC - yO));
+          if (isUpCandle) {
+            ctx.fillStyle = bg;
+            ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.25;
+            ctx.strokeRect(x - bodyW / 2 + 0.5, top + 0.5, Math.max(1, bodyW - 1), Math.max(1, bh - 1));
+          } else {
+            ctx.fillStyle = col;
+            ctx.fillRect(x - bodyW / 2, top, bodyW, bh);
+          }
         }
       }
     } else if (cType === 'bars') {
       const tickW = Math.max(2, Math.min(8, g.stepX * 0.36));
-      ctx.lineWidth = 1.3;
-      for (let i = g.iStart; i <= g.iEnd; i++) {
-        const b = bArr[i];
-        const x = Math.round(g.xAt(i)) + 0.5;
-        const yO = Math.round(g.yAt(b.open)) + 0.5;
-        const yC = Math.round(g.yAt(b.close)) + 0.5;
-        ctx.strokeStyle = b.close >= b.open ? bull : bear;
-        ctx.beginPath();
-        ctx.moveTo(x, g.yAt(b.high));
-        ctx.lineTo(x, g.yAt(b.low));
-        ctx.moveTo(x - tickW, yO);
-        ctx.lineTo(x, yO);
-        ctx.moveTo(x, yC);
-        ctx.lineTo(x + tickW, yC);
-        ctx.stroke();
+      ctx.lineWidth = g.stepX < 0.75 ? 1 : 1.3;
+      const activeBarColors = barColorMapRef.current;
+      if (g.stepX < 0.75) {
+        let curPx = -Infinity;
+        let bOpen = 0;
+        let bHigh = -Infinity;
+        let bLow = Infinity;
+        let bClose = 0;
+        let bCol = '';
+        const flushBucket = () => {
+          if (curPx === -Infinity) return;
+          ctx.strokeStyle = bCol;
+          ctx.beginPath();
+          ctx.moveTo(curPx + 0.5, g.yAt(bHigh));
+          ctx.lineTo(curPx + 0.5, g.yAt(bLow));
+          ctx.stroke();
+        };
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const px = Math.floor(g.xAt(i));
+          const col = activeBarColors.get(i) ?? (b.close >= b.open ? bull : bear);
+          if (px !== curPx) {
+            flushBucket();
+            curPx = px;
+            bOpen = b.open;
+            bHigh = b.high;
+            bLow = b.low;
+            bClose = b.close;
+            bCol = col;
+          } else {
+            if (b.high > bHigh) bHigh = b.high;
+            if (b.low < bLow) bLow = b.low;
+            bClose = b.close;
+            bCol = activeBarColors.get(i) ?? (bClose >= bOpen ? bull : bear);
+          }
+        }
+        flushBucket();
+      } else {
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const b = bArr[i];
+          const x = Math.round(g.xAt(i)) + 0.5;
+          const yO = Math.round(g.yAt(b.open)) + 0.5;
+          const yC = Math.round(g.yAt(b.close)) + 0.5;
+          ctx.strokeStyle = activeBarColors.get(i) ?? (b.close >= b.open ? bull : bear);
+          ctx.beginPath();
+          ctx.moveTo(x, g.yAt(b.high));
+          ctx.lineTo(x, g.yAt(b.low));
+          ctx.moveTo(x - tickW, yO);
+          ctx.lineTo(x, yO);
+          ctx.moveTo(x, yC);
+          ctx.lineTo(x + tickW, yC);
+          ctx.stroke();
+        }
       }
     } else if (bArr.length > 0) {
       const lineCol = '#0fa981';
@@ -1094,7 +1341,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       let started = false;
       let firstX = PAD_LEFT;
       let lastX = PAD_LEFT;
-      for (let i = g.iStart; i <= g.iEnd; i++) {
+      const stride = g.stepX < 0.5 ? Math.max(1, Math.floor(0.5 / Math.max(1e-6, g.stepX))) : 1;
+      for (let i = g.iStart; i <= g.iEnd; i += stride) {
         const x = g.xAt(i);
         const y = g.yAt(bArr[i].close);
         if (!started) {
@@ -1105,6 +1353,11 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           ctx.lineTo(x, y);
         }
         lastX = x;
+      }
+      if (stride > 1 && g.iEnd > g.iStart) {
+        const xEnd = g.xAt(g.iEnd);
+        ctx.lineTo(xEnd, g.yAt(bArr[g.iEnd].close));
+        lastX = xEnd;
       }
       ctx.strokeStyle = lineCol;
       ctx.lineWidth = 2;
@@ -1122,7 +1375,114 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       }
     }
 
-    // 5. Overlay Indicators
+    // 4.5. Overlay Pine Script fills (solid, per-bar color, and glowing vertical gradients)
+    if (fillArr && fillArr.length > 0) {
+      const plotById = new Map<string, PlotSeries>();
+      for (const pl of pArr) plotById.set(pl.id, pl);
+      const hlineById = new Map<string, HLineDef>();
+      for (const hl of hArr) hlineById.set(hl.id, hl);
+
+      for (const f of fillArr) {
+        if (!f.overlay) continue;
+        const p1 = f.plot1Id ? plotById.get(f.plot1Id) : undefined;
+        const p2 = f.plot2Id ? plotById.get(f.plot2Id) : undefined;
+        const hl1 = f.hline1Id ? hlineById.get(f.hline1Id) : undefined;
+        const hl2 = f.hline2Id ? hlineById.get(f.hline2Id) : undefined;
+
+        if ((!p1 || !p2) && (!hl1 || !hl2)) continue;
+
+        if (hl1 && hl2) {
+          const y1 = g.yAt(hl1.price);
+          const y2 = g.yAt(hl2.price);
+          const fillCol = f.color ?? f.barColors?.find(Boolean);
+          if (fillCol) {
+            ctx.fillStyle = fillCol;
+            ctx.fillRect(PAD_LEFT, Math.min(y1, y2), rightEdge - PAD_LEFT, Math.abs(y2 - y1));
+          }
+          continue;
+        }
+
+        if (!p1 || !p2) continue;
+        const hasGradient = Boolean(f.topColors || f.bottomColors);
+
+        if (hasGradient) {
+          const colW = Math.max(1.5, Math.abs(g.xAt(g.iStart + 1) - g.xAt(g.iStart)) + 0.9);
+          for (let i = g.iStart; i <= g.iEnd; i++) {
+            const v1 = p1.values[i];
+            const v2 = p2.values[i];
+            if (v1 === null || v1 === undefined || !Number.isFinite(v1)) continue;
+            if (v2 === null || v2 === undefined || !Number.isFinite(v2)) continue;
+            const tc = f.topColors?.[i] ?? 'rgba(0,0,0,0)';
+            const bc = f.bottomColors?.[i] ?? 'rgba(0,0,0,0)';
+            if (tc === 'rgba(0,0,0,0)' && bc === 'rgba(0,0,0,0)') continue;
+            const y1 = g.yAt(v1);
+            const y2 = g.yAt(v2);
+            const tv = f.topValues?.[i];
+            const bv = f.bottomValues?.[i];
+            const yTop = tv !== null && tv !== undefined && Number.isFinite(tv) ? g.yAt(tv) : Math.min(y1, y2);
+            const yBot = bv !== null && bv !== undefined && Number.isFinite(bv) ? g.yAt(bv) : Math.max(y1, y2);
+            const x = g.xAt(i) - colW * 0.5;
+            const minY = Math.min(y1, y2);
+            const maxY = Math.max(y1, y2);
+            if (maxY - minY < 0.25) continue;
+            if (Math.abs(yBot - yTop) > 0.5) {
+              const grad = ctx.createLinearGradient(0, yTop, 0, yBot);
+              grad.addColorStop(0, tc);
+              grad.addColorStop(1, bc);
+              ctx.fillStyle = grad;
+            } else {
+              ctx.fillStyle = tc;
+            }
+            ctx.fillRect(x, minY, colW, maxY - minY);
+          }
+        } else {
+          // Smooth contiguous polygon fills for solid or per-bar colored fill()
+          let segStart = -1;
+          const flushSeg = (endIdx: number, col: string) => {
+            if (segStart < 0 || endIdx < segStart) return;
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            for (let k = segStart; k <= endIdx; k++) {
+              const x = g.xAt(k);
+              const y = g.yAt(p1.values[k]!);
+              if (k === segStart) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            }
+            for (let k = endIdx; k >= segStart; k--) {
+              ctx.lineTo(g.xAt(k), g.yAt(p2.values[k]!));
+            }
+            ctx.closePath();
+            ctx.fill();
+          };
+          let segColor = '';
+          for (let i = g.iStart; i <= g.iEnd; i++) {
+            const v1 = p1.values[i];
+            const v2 = p2.values[i];
+            const col = f.barColors?.[i] ?? f.color ?? '';
+            const valid =
+              v1 !== null && v1 !== undefined && Number.isFinite(v1) &&
+              v2 !== null && v2 !== undefined && Number.isFinite(v2) &&
+              col.length > 0;
+            if (!valid) {
+              flushSeg(i - 1, segColor);
+              segStart = -1;
+              continue;
+            }
+            if (segStart < 0) {
+              segStart = i;
+              segColor = col;
+            } else if (col !== segColor) {
+              flushSeg(i, segColor);
+              segStart = i;
+              segColor = col;
+            }
+          }
+          flushSeg(g.iEnd, segColor);
+        }
+      }
+    }
+
+    // 5. Overlay Indicators (with per-bar color support!)
     for (const pl of pArr) {
       if (!pl.overlay) continue;
       if (pl.style === 'circles') {
@@ -1137,27 +1497,362 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         }
         continue;
       }
-      ctx.strokeStyle = pl.color;
       ctx.lineWidth = pl.linewidth;
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      let started = false;
-      for (let i = g.iStart; i <= g.iEnd; i++) {
-        const v = pl.values[i];
-        if (v === null || v === undefined || !Number.isFinite(v)) {
+      ctx.lineCap = 'round';
+      if (pl.barColors && pl.barColors.length > 0) {
+        let segColor = '';
+        let started = false;
+        const strokeSeg = () => {
+          if (!started) return;
+          ctx.strokeStyle = segColor;
+          ctx.stroke();
           started = false;
-          continue;
+        };
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const v = pl.values[i];
+          if (v === null || v === undefined || !Number.isFinite(v)) {
+            strokeSeg();
+            continue;
+          }
+          const x = g.xAt(i);
+          const y = g.yAt(v);
+          const c = pl.barColors[i] ?? pl.color;
+          if (!started) {
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            segColor = c;
+            started = true;
+          } else if (c !== segColor) {
+            ctx.lineTo(x, y);
+            ctx.strokeStyle = segColor;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            segColor = c;
+          } else {
+            ctx.lineTo(x, y);
+          }
         }
-        const x = g.xAt(i);
-        const y = g.yAt(v);
-        if (!started) {
-          ctx.moveTo(x, y);
-          started = true;
-        } else {
-          ctx.lineTo(x, y);
+        strokeSeg();
+      } else {
+        ctx.strokeStyle = pl.color;
+        ctx.beginPath();
+        let started = false;
+        for (let i = g.iStart; i <= g.iEnd; i++) {
+          const v = pl.values[i];
+          if (v === null || v === undefined || !Number.isFinite(v)) {
+            started = false;
+            continue;
+          }
+          const x = g.xAt(i);
+          const y = g.yAt(v);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+      }
+    }
+
+    // 5.5. Overlay Pine Script polylines (e.g. Polynomial Regression Curves & Channels!)
+    if (polyArr && polyArr.length > 0) {
+      for (const poly of polyArr) {
+        if (!poly.overlay || poly.points.length < 2) continue;
+        ctx.save();
+        ctx.beginPath();
+        for (let p = 0; p < poly.points.length; p++) {
+          const pt = poly.points[p];
+          const x = g.xAt(pt.index);
+          const y = g.yAt(pt.price);
+          if (p === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        if (poly.closed) ctx.closePath();
+        if (poly.fillColor && poly.closed) {
+          ctx.fillStyle = poly.fillColor;
+          ctx.fill();
+        }
+        ctx.strokeStyle = poly.lineColor;
+        ctx.lineWidth = poly.lineWidth;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        if (poly.lineStyle === 'dashed') ctx.setLineDash([5, 4]);
+        else if (poly.lineStyle === 'dotted') ctx.setLineDash([2, 3]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // 5.55. Overlay Pine Script boxes (Order Blocks, FVGs, Premium/Discount zones)
+    if (boxArr && boxArr.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_LEFT, PAD_TOP, Math.max(0, rightEdge - PAD_LEFT), Math.max(0, priceBottom - PAD_TOP));
+      ctx.clip();
+      const boxFontSize = (sz?: PineBoxDef['textSize']) =>
+        sz === 'tiny' ? 9 : sz === 'small' ? 10 : sz === 'large' ? 13 : sz === 'huge' ? 16 : 11;
+      for (const bx of boxArr) {
+        if (!bx.overlay) continue;
+        let x1 = g.xAt(bx.left);
+        let x2 = g.xAt(bx.right);
+        const y1 = g.yAt(bx.top);
+        const y2 = g.yAt(bx.bottom);
+        if (bx.extend === 'left' || bx.extend === 'both') x1 = PAD_LEFT;
+        if (bx.extend === 'right' || bx.extend === 'both') x2 = rightEdge;
+        const rx = Math.min(x1, x2);
+        const rw = Math.max(1, Math.abs(x2 - x1));
+        const ry = Math.min(y1, y2);
+        const rh = Math.max(1, Math.abs(y2 - y1));
+        if (rx + rw < PAD_LEFT || rx > rightEdge || ry + rh < PAD_TOP || ry > priceBottom) continue;
+        if (bx.bgColor && bx.bgColor !== 'transparent') {
+          ctx.fillStyle = bx.bgColor;
+          ctx.fillRect(rx, ry, rw, rh);
+        }
+        if (bx.borderWidth > 0 && bx.borderColor && bx.borderColor !== 'transparent') {
+          ctx.save();
+          ctx.strokeStyle = bx.borderColor;
+          ctx.lineWidth = bx.borderWidth;
+          if (bx.borderStyle === 'dashed') ctx.setLineDash([5, 4]);
+          else if (bx.borderStyle === 'dotted') ctx.setLineDash([2, 3]);
+          ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
+          ctx.restore();
+        }
+        if (bx.text) {
+          const fs = boxFontSize(bx.textSize);
+          ctx.font = `600 ${fs}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = bx.textColor && bx.textColor !== 'transparent' ? bx.textColor : (dark ? '#e2e8f0' : '#0f172a');
+          ctx.textAlign = bx.textHAlign === 'left' ? 'left' : bx.textHAlign === 'right' ? 'right' : 'center';
+          ctx.textBaseline = bx.textVAlign === 'top' ? 'top' : bx.textVAlign === 'bottom' ? 'bottom' : 'middle';
+          const tx = bx.textHAlign === 'left' ? rx + 4 : bx.textHAlign === 'right' ? rx + rw - 4 : rx + rw / 2;
+          const ty = bx.textVAlign === 'top' ? ry + 3 : bx.textVAlign === 'bottom' ? ry + rh - 3 : ry + rh / 2;
+          const linesTxt = bx.text.split('\n');
+          if (linesTxt.length === 1) {
+            ctx.fillText(bx.text, tx, ty);
+          } else {
+            const lh = fs + 2;
+            const startY =
+              bx.textVAlign === 'top'
+                ? ty
+                : bx.textVAlign === 'bottom'
+                  ? ty - (linesTxt.length - 1) * lh
+                  : ty - ((linesTxt.length - 1) * lh) / 2;
+            for (let li = 0; li < linesTxt.length; li++) {
+              ctx.fillText(linesTxt[li], tx, startY + li * lh);
+            }
+          }
         }
       }
-      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5.58. Overlay Pine Script linefills (between two line.new segments)
+    if (lineFillArr && lineFillArr.length > 0 && lineArr && lineArr.length > 0) {
+      const byId = new Map<string, PineLineDef>();
+      for (const ln of lineArr) byId.set(ln.id, ln);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_LEFT, PAD_TOP, Math.max(0, rightEdge - PAD_LEFT), Math.max(0, priceBottom - PAD_TOP));
+      ctx.clip();
+      for (const lf of lineFillArr) {
+        if (!lf.overlay || !lf.color || lf.color === 'transparent') continue;
+        const l1 = byId.get(lf.line1Id);
+        const l2 = byId.get(lf.line2Id);
+        if (!l1 || !l2) continue;
+        ctx.fillStyle = lf.color;
+        ctx.beginPath();
+        ctx.moveTo(g.xAt(l1.x1), g.yAt(l1.y1));
+        ctx.lineTo(g.xAt(l1.x2), g.yAt(l1.y2));
+        ctx.lineTo(g.xAt(l2.x2), g.yAt(l2.y2));
+        ctx.lineTo(g.xAt(l2.x1), g.yAt(l2.y1));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 5.6. Overlay Pine Script lines (line.new segments)
+    if (lineArr && lineArr.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_LEFT, PAD_TOP, Math.max(0, rightEdge - PAD_LEFT), Math.max(0, priceBottom - PAD_TOP));
+      ctx.clip();
+      for (const ln of lineArr) {
+        if (!ln.overlay || ln.color === 'transparent') continue;
+        let x1 = g.xAt(ln.x1);
+        let y1 = g.yAt(ln.y1);
+        let x2 = g.xAt(ln.x2);
+        let y2 = g.yAt(ln.y2);
+        if ((ln.extend === 'left' || ln.extend === 'right' || ln.extend === 'both') && Math.abs(x2 - x1) > 0.001) {
+          const slope = (y2 - y1) / (x2 - x1);
+          if (ln.extend === 'left' || ln.extend === 'both') {
+            y1 = y1 + slope * (PAD_LEFT - x1);
+            x1 = PAD_LEFT;
+          }
+          if (ln.extend === 'right' || ln.extend === 'both') {
+            y2 = y2 + slope * (rightEdge - x2);
+            x2 = rightEdge;
+          }
+        }
+        ctx.save();
+        ctx.strokeStyle = ln.color;
+        ctx.lineWidth = ln.width;
+        if (ln.style === 'dashed') ctx.setLineDash([5, 4]);
+        else if (ln.style === 'dotted') ctx.setLineDash([2, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 5.7. Overlay Pine Script labels (BOS, CHoCH, EQH/EQL, HH/LH/HL/LL, Strong/Weak)
+    if (labelArr && labelArr.length > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD_LEFT, PAD_TOP, Math.max(0, rightEdge - PAD_LEFT), Math.max(0, priceBottom - PAD_TOP));
+      ctx.clip();
+      const lblFontSize = (sz: PineLabelDef['size']) =>
+        sz === 'tiny' ? 9 : sz === 'small' ? 10 : sz === 'large' ? 13 : sz === 'huge' ? 16 : 11;
+      for (const lb of labelArr) {
+        if (!lb.overlay) continue;
+        const x = g.xAt(lb.x);
+        if (x < PAD_LEFT - 120 || x > rightEdge + 120) continue;
+        const bi = Math.max(0, Math.min(bArr.length - 1, Math.round(lb.x)));
+        const barRef = bArr[bi];
+        let y = g.yAt(lb.y);
+        if (lb.yloc === 'abovebar' && barRef) y = g.yAt(barRef.high) - 10;
+        else if (lb.yloc === 'belowbar' && barRef) y = g.yAt(barRef.low) + 10;
+        if (y < PAD_TOP - 60 || y > priceBottom + 60) continue;
+
+        const fs = lblFontSize(lb.size);
+        ctx.font = `600 ${fs}px Inter, system-ui, sans-serif`;
+        const linesTxt = lb.text ? lb.text.split('\n') : [];
+        let maxW = 0;
+        for (const t of linesTxt) maxW = Math.max(maxW, ctx.measureText(t).width);
+        const padX = 6;
+        const padY = 3;
+        const lineH = fs + 2;
+        const bw = maxW + padX * 2;
+        const bh = Math.max(fs + 4, linesTxt.length * lineH + padY * 2);
+        const ptr = 5;
+        const hasBg = Boolean(lb.color && lb.color !== 'transparent' && lb.style !== 'none');
+
+        if (lb.style === 'circle' || lb.style === 'diamond' || lb.style === 'square' || lb.style === 'triangleup' || lb.style === 'triangledown' || lb.style === 'arrowup' || lb.style === 'arrowdown' || lb.style === 'cross' || lb.style === 'xcross') {
+          const r = fs * 0.45;
+          ctx.fillStyle = lb.color !== 'transparent' ? lb.color : '#2962ff';
+          ctx.strokeStyle = lb.color !== 'transparent' ? lb.color : '#2962ff';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          if (lb.style === 'circle') {
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (lb.style === 'square') {
+            ctx.fillRect(x - r, y - r, r * 2, r * 2);
+          } else if (lb.style === 'diamond') {
+            ctx.moveTo(x, y - r * 1.2);
+            ctx.lineTo(x + r * 1.2, y);
+            ctx.lineTo(x, y + r * 1.2);
+            ctx.lineTo(x - r * 1.2, y);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'triangleup' || lb.style === 'arrowup') {
+            ctx.moveTo(x, y - r * 1.2);
+            ctx.lineTo(x + r, y + r);
+            ctx.lineTo(x - r, y + r);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'triangledown' || lb.style === 'arrowdown') {
+            ctx.moveTo(x, y + r * 1.2);
+            ctx.lineTo(x + r, y - r);
+            ctx.lineTo(x - r, y - r);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'cross') {
+            ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+            ctx.moveTo(x, y - r); ctx.lineTo(x, y + r);
+            ctx.stroke();
+          } else {
+            ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r);
+            ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r);
+            ctx.stroke();
+          }
+          if (linesTxt.length > 0 && lb.textColor !== 'transparent') {
+            ctx.fillStyle = lb.textColor;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(linesTxt[0], x, y - r - fs * 0.75);
+          }
+          continue;
+        }
+
+        if (linesTxt.length === 0) continue;
+
+        let bx = x - bw / 2;
+        let by = y - bh / 2;
+        if (lb.style === 'labeldown') {
+          by = y - bh - (hasBg ? ptr : 2);
+        } else if (lb.style === 'labelup') {
+          by = y + (hasBg ? ptr : 2);
+        } else if (lb.style === 'labelleft') {
+          bx = x + (hasBg ? ptr : 2);
+        } else if (lb.style === 'labelright') {
+          bx = x - bw - (hasBg ? ptr : 2);
+        }
+
+        if (hasBg) {
+          ctx.fillStyle = lb.color;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 3);
+          ctx.fill();
+          if (lb.style === 'labeldown') {
+            ctx.beginPath();
+            ctx.moveTo(x - 4, by + bh);
+            ctx.lineTo(x + 4, by + bh);
+            ctx.lineTo(x, by + bh + ptr);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'labelup') {
+            ctx.beginPath();
+            ctx.moveTo(x - 4, by);
+            ctx.lineTo(x + 4, by);
+            ctx.lineTo(x, by - ptr);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'labelleft') {
+            ctx.beginPath();
+            ctx.moveTo(bx, y - 4);
+            ctx.lineTo(bx, y + 4);
+            ctx.lineTo(bx - ptr, y);
+            ctx.closePath();
+            ctx.fill();
+          } else if (lb.style === 'labelright') {
+            ctx.beginPath();
+            ctx.moveTo(bx + bw, y - 4);
+            ctx.lineTo(bx + bw, y + 4);
+            ctx.lineTo(bx + bw + ptr, y);
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+
+        if (lb.textColor !== 'transparent') {
+          ctx.fillStyle = lb.textColor;
+          ctx.textAlign = lb.textAlign === 'left' ? 'left' : lb.textAlign === 'right' ? 'right' : 'center';
+          ctx.textBaseline = 'middle';
+          const tx = lb.textAlign === 'left' ? bx + padX : lb.textAlign === 'right' ? bx + bw - padX : bx + bw / 2;
+          const baseStartY = by + bh / 2 - ((linesTxt.length - 1) * lineH) / 2;
+          for (let li = 0; li < linesTxt.length; li++) {
+            ctx.fillText(linesTxt[li], tx, baseStartY + li * lineH);
+          }
+        }
+      }
+      ctx.restore();
     }
 
     // 6. Overlay hlines
@@ -1273,10 +1968,28 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     {
       const hover = hoverRef.current;
       const draft = draftRef.current;
-      if (dragRef.current.kind === 'brush' && dragRef.current.points.length > 1) {
+      if (dragRef.current.kind === 'drawing-drag') {
+        if (dragRef.current.moved) {
+          renderDrawingItem(
+            applyDrawingDefault(
+              buildTwoPointDrawing(
+                '__drawing_drag_draft__',
+                dragRef.current.type,
+                dragRef.current.bar1,
+                dragRef.current.price1,
+                dragRef.current.bar2,
+                dragRef.current.price2,
+                dataRef.current.bars,
+                false
+              )
+            ),
+            { ...commonRc, isSelected: false, isHovered: false, isDraft: true }
+          );
+        }
+      } else if (dragRef.current.kind === 'brush' && dragRef.current.points.length > 1) {
         const isHigh = tool === 'highlighter';
         renderDrawingItem(
-          {
+          applyDrawingDefault({
             id: '__brush__',
             type: isHigh ? 'highlighter' : 'brush',
             bar1: 0,
@@ -1287,12 +2000,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             color: isHigh ? '#f5c451' : '#2962ff',
             lineWidth: isHigh ? 10 : 2,
             fillOpacity: isHigh ? 0.32 : 1,
-          },
+          }),
           { ...commonRc, isSelected: false, isHovered: false, isDraft: true }
         );
       } else if (tool === 'path' && pathPointsRef.current.length > 0 && hover) {
         renderDrawingItem(
-          {
+          applyDrawingDefault({
             id: '__path_draft__',
             type: 'path',
             bar1: pathPointsRef.current[0].bar,
@@ -1302,7 +2015,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             points: [...pathPointsRef.current, { bar: hover.barFloat, price: hover.price }],
             color: '#2962ff',
             lineWidth: 2,
-          },
+          }),
           { ...commonRc, isSelected: false, isHovered: false, isDraft: true }
         );
       } else if (
@@ -1326,7 +2039,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const isChan = tool === 'channel';
         const isThreePoint =
           tool === 'triangle' || tool === 'pitchfork' || tool === 'fibext' || tool === 'sector';
-        const preview: ChartDrawing = {
+        const rawPreview: ChartDrawing = {
           id: '__draft__',
           type: tool,
           bar1: draft.bar1,
@@ -1372,6 +2085,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
                       : '#2962ff',
           fillOpacity: 0.14,
         };
+        const preview = applyDrawingDefault(rawPreview);
         renderDrawingItem(preview, {
           ...commonRc,
           isSelected: false,
@@ -2192,7 +2906,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
       const anchorZero = pane.hlines.length === 0 && allNonNegative && pane.plots.some((pl) => pl.style === 'histogram');
       const rawMax = oMax;
-      const oPad = (oMax - oMin) * (anchorZero ? 0.12 : 0.1);
+      const oPad = (oMax - oMin) * (anchorZero ? 0.06 : 0.1);
       if (anchorZero) {
         oMin = 0;
         oMax = Math.max(1e-6, oMax + oPad);
@@ -2248,15 +2962,81 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.lineWidth = pl.linewidth;
         if (pl.style === 'histogram') {
           const zeroY = oyAt(Math.max(oMin, Math.min(oMax, 0)));
-          const barW = Math.max(1.2, g.stepX * 0.64);
+          const barW =
+            pl.linewidth >= 3
+              ? Math.max(1.5, Math.min(g.stepX - 0.5, g.stepX * 0.88))
+              : Math.max(1.2, g.stepX * 0.72);
+          if (g.stepX < 0.6) {
+            let curPx = -Infinity;
+            let bestV = 0;
+            let bestCol = '';
+            const flushHist = () => {
+              if (curPx === -Infinity) return;
+              const y = oyAt(bestV);
+              ctx.fillStyle = bestCol;
+              ctx.fillRect(curPx, Math.min(y, zeroY), 1, Math.max(1, Math.abs(y - zeroY)));
+            };
+            for (let i = g.iStart; i <= g.iEnd; i++) {
+              const v = pl.values[i];
+              if (v === null || v === undefined || !Number.isFinite(v)) continue;
+              const px = Math.floor(g.xAt(i));
+              const c = pl.barColors?.[i] ?? (v >= 0 ? 'rgba(15,169,129,0.72)' : 'rgba(229,57,69,0.72)');
+              if (px !== curPx) {
+                flushHist();
+                curPx = px;
+                bestV = v;
+                bestCol = c;
+              } else if (Math.abs(v) > Math.abs(bestV)) {
+                bestV = v;
+                bestCol = c;
+              }
+            }
+            flushHist();
+          } else {
+            for (let i = g.iStart; i <= g.iEnd; i++) {
+              const v = pl.values[i];
+              if (v === null || v === undefined || !Number.isFinite(v)) continue;
+              const y = oyAt(v);
+              ctx.fillStyle =
+                pl.barColors?.[i] ?? (v >= 0 ? 'rgba(15,169,129,0.72)' : 'rgba(229,57,69,0.72)');
+              ctx.fillRect(g.xAt(i) - barW / 2, Math.min(y, zeroY), barW, Math.max(1, Math.abs(y - zeroY)));
+            }
+          }
+        } else if (pl.barColors && pl.barColors.length > 0) {
+          let segColor = '';
+          let started = false;
+          const strokeSeg = () => {
+            if (!started) return;
+            ctx.strokeStyle = segColor;
+            ctx.stroke();
+            started = false;
+          };
           for (let i = g.iStart; i <= g.iEnd; i++) {
             const v = pl.values[i];
-            if (v === null || v === undefined || !Number.isFinite(v)) continue;
+            if (v === null || v === undefined || !Number.isFinite(v)) {
+              strokeSeg();
+              continue;
+            }
+            const x = g.xAt(i);
             const y = oyAt(v);
-            ctx.fillStyle =
-              pl.barColors?.[i] ?? (v >= 0 ? 'rgba(15,169,129,0.68)' : 'rgba(229,57,69,0.68)');
-            ctx.fillRect(g.xAt(i) - barW / 2, Math.min(y, zeroY), barW, Math.max(1, Math.abs(y - zeroY)));
+            const c = pl.barColors[i] ?? pl.color;
+            if (!started) {
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              segColor = c;
+              started = true;
+            } else if (c !== segColor) {
+              ctx.lineTo(x, y);
+              ctx.strokeStyle = segColor;
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              segColor = c;
+            } else {
+              ctx.lineTo(x, y);
+            }
           }
+          strokeSeg();
         } else {
           ctx.beginPath();
           let started = false;
@@ -2469,7 +3249,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   // Re-render whenever React data props update
   useEffect(() => {
     scheduleRender();
-  }, [bars, plots, hlines, plotShapes, bgColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, pendingOrders, activeSettings, alerts, replayTrade, scheduleRender]);
+  }, [bars, plots, hlines, plotShapes, bgColors, fills, polylines, lines, boxes, labels, lineFills, barColors, trades, isDark, chartType, drawings, selectedId, hideDrawings, activeTool, focusedTradeId, positionOverlay, pendingOrders, activeSettings, alerts, replayTrade, scheduleRender]);
 
   // Symbol/timeframe/replay camera reset (preserve zoom & position during live ticks and replay steps!)
   const prevKeyRef = useRef(`${symbol}:${timeframe}`);
@@ -2746,7 +3526,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   }, []);
 
   const commitDrawing = useCallback((d: ChartDrawing) => {
-    const stamped = stampDrawing(d, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId);
+    const withDefault = applyDrawingDefault(d);
+    const stamped = stampDrawing(withDefault, dataRef.current.bars, dataRef.current.timeframe, dataRef.current.paneId);
     dataRef.current.onAddDrawing?.(stamped);
     setSelectedId(stamped.id);
     if (!dataRef.current.stayInDrawingMode) {
@@ -2957,6 +3738,23 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       return;
     }
 
+    // 3b. Click-and-drag 2-point tools (also gracefully supports click-move-click)
+    if (TWO_POINT_DRAG_TOOLS.has(tool) && !draftRef.current) {
+      dragRef.current = {
+        kind: 'drawing-drag',
+        type: tool as Exclude<DrawingTool, 'crosshair' | 'measure'>,
+        startX: x,
+        startY: y,
+        moved: false,
+        bar1: pt.barFloat,
+        price1: pt.price,
+        bar2: pt.barFloat,
+        price2: pt.price,
+      };
+      scheduleRender();
+      return;
+    }
+
     // 4. Instant 1-click Tools: hline, hray, vline, crossline, pricelabel, text
     if (tool === 'hline' || tool === 'hray') {
       commitDrawing({
@@ -3145,53 +3943,17 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     // Complete 2-click drawing
-    const isLongShort = tool === 'longpos' || tool === 'shortpos';
-    const dDist = Math.abs(pt.price - draft.price1) || Math.abs(draft.price1) * 0.015;
-    const isBarsPattern = tool === 'barspattern';
-    const patternBars = isBarsPattern
-      ? capturePatternSnapshot(dataRef.current.bars, draft.bar1, pt.barFloat)
-      : undefined;
-    const endBarMax = Math.max(draft.bar1, pt.barFloat);
-    const barEndIdx = Math.max(0, Math.min(dataRef.current.bars.length - 1, Math.round(endBarMax)));
-    const destPrice =
-      isBarsPattern && dataRef.current.bars[barEndIdx]
-        ? dataRef.current.bars[barEndIdx].close
-        : pt.price;
-    commitDrawing({
-      id: `d-${Date.now()}`,
-      type: tool,
-      bar1: draft.bar1,
-      price1: draft.price1,
-      bar2: pt.barFloat,
-      price2: pt.price,
-      bar3: isBarsPattern ? Math.round(endBarMax) + 2 : undefined,
-      price3: isLongShort
-        ? tool === 'longpos'
-          ? draft.price1 - dDist * 0.5
-          : draft.price1 + dDist * 0.5
-        : isBarsPattern
-          ? destPrice
-          : undefined,
-      patternBars,
-      profileRows: tool === 'frvp' ? 24 : undefined,
-      showValueArea: tool === 'frvp' ? true : undefined,
-      valueAreaPct: tool === 'frvp' ? 70 : undefined,
-      color:
-        tool === 'rect' || tool === 'longpos' || tool === 'pricerange'
-          ? '#0fa981'
-          : tool === 'shortpos'
-            ? '#e53945'
-            : tool === 'posforecast'
-              ? pt.price >= draft.price1
-                ? '#0fa981'
-                : '#e53945'
-              : tool === 'ellipse'
-                ? '#ab47bc'
-                : '#2962ff',
-      lineWidth: 2,
-      lineStyle: 'solid',
-      fillOpacity: 0.15,
-    });
+    commitDrawing(
+      buildTwoPointDrawing(
+        `d-${Date.now()}`,
+        tool,
+        draft.bar1,
+        draft.price1,
+        pt.barFloat,
+        pt.price,
+        dataRef.current.bars
+      )
+    );
     draftRef.current = null;
     scheduleRender();
   };
@@ -3223,6 +3985,18 @@ export const PriceChart: React.FC<PriceChartProps> = ({
 
     const g = getCoords();
     const drag = dragRef.current;
+
+    if (drag.kind === 'drawing-drag') {
+      const pt = resolvePoint(x, y, e.ctrlKey || e.metaKey);
+      drag.bar2 = pt.barFloat;
+      drag.price2 = pt.price;
+      if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) >= 4) {
+        drag.moved = true;
+      }
+      hoverRef.current = { x, y, barFloat: pt.barFloat, barIdx: pt.barIdx, price: pt.price, snapped: pt.snapped };
+      scheduleRender();
+      return;
+    }
 
     if (drag.kind === 'pan') {
       const dx = x - drag.startX;
@@ -3514,7 +4288,31 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     }
 
     const drag = dragRef.current;
-    if (drag.kind === 'pan') {
+    if (drag.kind === 'drawing-drag') {
+      if (drag.moved) {
+        commitDrawing(
+          buildTwoPointDrawing(
+            `d-${Date.now()}`,
+            drag.type,
+            drag.bar1,
+            drag.price1,
+            drag.bar2,
+            drag.price2,
+            dataRef.current.bars
+          )
+        );
+        draftRef.current = null;
+      } else {
+        // Quick click without dragging: enter 2-click placement mode instead of dropping a zero-size drawing
+        draftRef.current = {
+          stage: 1,
+          bar1: drag.bar1,
+          price1: drag.price1,
+          bar2: drag.bar1,
+          price2: drag.price1,
+        };
+      }
+    } else if (drag.kind === 'pan') {
       startInertia(drag.vx);
     } else if (drag.kind === 'brush' && drag.points.length >= 2) {
       const isHigh = dataRef.current.activeTool === 'highlighter';

@@ -195,7 +195,7 @@ export const StrategiesView: React.FC<StrategiesViewProps> = ({
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
-                      {!s.builtIn && (
+                      {strategies.length > 1 && (
                         <button
                           type="button"
                           title="Delete strategy"

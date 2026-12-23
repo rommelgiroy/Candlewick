@@ -424,14 +424,15 @@ export async function fetchMarketDataset(
   interval: Timeframe,
   range: DateRange,
   exchange: CcxtExchangeId = 'binance',
-  sinceMs?: number
+  sinceMs?: number,
+  limit = 5000
 ): Promise<MarketDataset> {
   const cleanSymbol = symbol.trim().toUpperCase() || 'BTC/USDT';
 
   // Route crypto pairs (e.g. BTC/USDT, ETH/USD) through CCXT
   if (isCryptoPair(cleanSymbol)) {
     try {
-      return await fetchCcxtDataset(exchange, cleanSymbol, interval, sinceMs ? 1000 : 500, sinceMs);
+      return await fetchCcxtDataset(exchange, cleanSymbol, interval, limit, sinceMs);
     } catch {
       return generateReferenceDataset(cleanSymbol, interval, range, exchange);
     }

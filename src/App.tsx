@@ -39,6 +39,7 @@ import {
   Keyboard,
   ScanSearch,
   BookOpen,
+  Bot,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -57,11 +58,6 @@ import {
   TIMEFRAME_OPTIONS,
   timeframeToSeconds,
 } from './data/marketData';
-import {
-  NEW_INDICATOR_OSCILLATOR_TEMPLATE,
-  NEW_INDICATOR_OVERLAY_TEMPLATE,
-  NEW_STRATEGY_TEMPLATE,
-} from './data/strategies';
 import { runPineBacktest } from './engine/pineEngine';
 import type {
   BacktestResult,
@@ -91,14 +87,16 @@ import type {
   JournalMetaMap,
 } from './types/trading';
 import {
+  clearDeletedBuiltInStrategies,
   downloadTextFile,
-  loadActiveStrategyId,
   loadSavedStrategies,
   loadTheme,
+  markBuiltInStrategyDeleted,
   saveActiveStrategyId,
   saveStrategies,
   saveTheme,
 } from './utils/storage';
+import { BUILT_IN_STRATEGIES } from './data/strategies';
 import {
   computeQuickIndicators,
   createIndicatorInstance,
@@ -386,22 +384,33 @@ export default function App() {
     setClockTime(formatTimezoneClock(new Date(), tzId));
   }, []);
 
-  // Saved strategies (localStorage)
+  // Saved strategies (localStorage) — Pine Editor opens empty by default
   const [strategies, setStrategies] = useState<SavedStrategy[]>(() => loadSavedStrategies());
-  const [activeId, setActiveId] = useState<string>(() => {
-    const saved = loadSavedStrategies();
-    const id = loadActiveStrategyId();
-    return saved.some((s) => s.id === id) ? id : saved[0].id;
-  });
+  const [activeId, setActiveId] = useState<string>('');
 
   const activeStrategy = useMemo(
-    () => strategies.find((s) => s.id === activeId) ?? strategies[0],
+    () => (activeId ? strategies.find((s) => s.id === activeId) ?? null : null),
     [strategies, activeId]
   );
 
-  // Editor state
-  const [code, setCode] = useState<string>(() => activeStrategy.code);
-  const [appliedCode, setAppliedCode] = useState<string>(() => activeStrategy.code);
+  const customIndicators = useMemo(
+    () => strategies.filter((s) => !s.builtIn && s.category === 'Indicator'),
+    [strategies]
+  );
+
+  const customStrategies = useMemo(
+    () => strategies.filter((s) => !s.builtIn && s.category !== 'Indicator'),
+    [strategies]
+  );
+
+  const builtinStrategies = useMemo(
+    () => strategies.filter((s) => s.builtIn),
+    [strategies]
+  );
+
+  // Editor state (starts empty by default)
+  const [code, setCode] = useState<string>('');
+  const [appliedCode, setAppliedCode] = useState<string>('');
   const [inputOverrides, setInputOverrides] = useState<PineInputOverrides>({});
   const [jumpToLine, setJumpToLine] = useState<{ line: number; seq: number } | null>(null);
   const [focusedTradeId, setFocusedTradeId] = useState<number | null>(null);
@@ -492,7 +501,9 @@ export default function App() {
   );
   const [editingIndicatorId, setEditingIndicatorId] = useState<string | null>(null);
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
+  const [indicatorsMenuTab, setIndicatorsMenuTab] = useState<'indicators' | 'strategies'>('indicators');
   const [indicatorSearch, setIndicatorSearch] = useState('');
+  const [strategySearch, setStrategySearch] = useState('');
   const [confirmDeleteScriptId, setConfirmDeleteScriptId] = useState<string | null>(null);
   const indicatorsMenuRef = useRef<HTMLDivElement>(null);
 
@@ -509,7 +520,7 @@ export default function App() {
   }, [quickIndicators]);
 
   // Strategy visibility / removal state on chart
-  const [strategyOnChart, setStrategyOnChart] = useState(true);
+  const [strategyOnChart, setStrategyOnChart] = useState(false);
   const [strategyVisible, setStrategyVisible] = useState(true);
 
   // Multi-pair Backtest Workspace state
@@ -573,6 +584,8 @@ export default function App() {
   // Save modal & toast state
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [saveNameDraft, setSaveNameDraft] = useState('');
+  const [newScriptType, setNewScriptType] = useState<'indicator' | 'strategy' | null>(null);
+  const [newScriptNameDraft, setNewScriptNameDraft] = useState('');
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const mainRef = useRef<HTMLElement>(null);
@@ -596,7 +609,9 @@ export default function App() {
   }, [strategies]);
 
   useEffect(() => {
-    saveActiveStrategyId(activeId);
+    if (activeId) {
+      saveActiveStrategyId(activeId);
+    }
   }, [activeId]);
 
   useEffect(() => {
@@ -876,7 +891,7 @@ export default function App() {
             close: snap.last,
             volume: 0,
           };
-          const nextBars = bars.length >= 1000 ? [...bars.slice(1), nextBar] : [...bars, nextBar];
+          const nextBars = bars.length >= 5000 ? [...bars.slice(-4999), nextBar] : [...bars, nextBar];
           return { ...prev, bars: nextBars };
         }
 
@@ -899,12 +914,25 @@ export default function App() {
         };
       });
 
-      // Re-sync tail OHLCV from exchange right after a candle closes so volume/OHLC match exchange history
+      // Re-sync tail OHLCV from exchange right after a candle closes without overwriting loaded history
       if (rolledOver && !cancelled) {
-        fetchMarketDataset(dataset.symbol, dataset.interval, range, exchange).then((fresh) => {
-          if (!cancelled && fresh.source === 'ccxt') {
-            setDataset(fresh);
-          }
+        fetchMarketDataset(dataset.symbol, dataset.interval, range, exchange, undefined, 200).then((fresh) => {
+          if (cancelled || fresh.source !== 'ccxt' || fresh.bars.length === 0) return;
+          setDataset((prev) => {
+            if (prev.source !== 'ccxt' || prev.symbol !== fresh.symbol || prev.interval !== fresh.interval) {
+              return prev;
+            }
+            if (prev.bars.length <= fresh.bars.length) {
+              return fresh;
+            }
+            const firstFreshTime = fresh.bars[0].time;
+            const keptHead = prev.bars.filter((b) => b.time < firstFreshTime);
+            const merged = [...keptHead, ...fresh.bars];
+            return {
+              ...prev,
+              bars: merged.length > 5000 ? merged.slice(-5000) : merged,
+            };
+          });
         });
       }
     };
@@ -1103,10 +1131,19 @@ export default function App() {
     }
   }, [replayActive, replayIndex, backtestRangeBars, dataset.symbol, exchange, runPaperTriggerCheck]);
 
-  // Execute Pine Script backtest on visible bars
+  // Avoid re-running the full Pine interpreter over 5,000 bars on every 2-second intra-bar price tick.
+  // Re-evaluate only when bar count, boundary timestamps, replay step, code, interval, or inputs change.
+  const backtestBarSig = `${dataset.symbol}:${dataset.interval}:${visibleBars.length}:${visibleBars[0]?.time ?? 0}:${visibleBars[visibleBars.length - 1]?.time ?? 0}`;
+  const backtestBarsRef = useRef<{ sig: string; bars: typeof visibleBars }>({ sig: '', bars: [] });
+  if (backtestBarsRef.current.sig !== backtestBarSig) {
+    backtestBarsRef.current = { sig: backtestBarSig, bars: visibleBars };
+  }
+  const backtestBars = backtestBarsRef.current.bars;
+
+  // Execute Pine Script backtest on structural / bar-close changes
   const backtestResult: BacktestResult = useMemo(() => {
-    return runPineBacktest(appliedCode, visibleBars, dataset.interval, inputOverrides);
-  }, [appliedCode, visibleBars, dataset.interval, inputOverrides]);
+    return runPineBacktest(appliedCode, backtestBars, dataset.interval, inputOverrides);
+  }, [appliedCode, backtestBars, dataset.interval, inputOverrides]);
 
   // Compute quick-add TradingView overlays and merge with strategy plots
   const quickData = useMemo(
@@ -1518,9 +1555,15 @@ export default function App() {
     backtestResult.metrics.netProfitPct,
   ]);
 
-  const isDirty = code !== activeStrategy.code;
+  const isDirty = activeStrategy
+    ? code !== activeStrategy.code
+    : code.trim().length > 0;
 
   const handleRunBacktest = useCallback(() => {
+    if (!code || code.trim().length === 0) {
+      showToast('error', 'Pine Editor is empty. Write a script or select a strategy first.');
+      return;
+    }
     setAppliedCode(code);
     setStrategyOnChart(true);
     setStrategyVisible(true);
@@ -1568,8 +1611,12 @@ export default function App() {
   );
 
   const handleSaveCurrent = useCallback(() => {
-    if (activeStrategy.builtIn) {
-      setSaveNameDraft(`${activeStrategy.name} Copy`);
+    if (!code || code.trim().length === 0) {
+      showToast('error', 'Cannot save an empty script');
+      return;
+    }
+    if (!activeStrategy || activeStrategy.builtIn) {
+      setSaveNameDraft(activeStrategy ? `${activeStrategy.name} Copy` : 'Custom Strategy');
       setShowSaveDialog(true);
       return;
     }
@@ -1582,13 +1629,14 @@ export default function App() {
 
   const handleConfirmSaveAs = () => {
     const cleanName = saveNameDraft.trim();
-    if (!cleanName) return;
-    const newId = `custom-${Date.now()}`;
+    if (!cleanName || !code || code.trim().length === 0) return;
+    const isInd = /(?:^|\n)\s*indicator\s*\(/.test(code) && !/(?:^|\n)\s*strategy\s*\(/.test(code);
+    const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
     const created: SavedStrategy = {
       id: newId,
       name: cleanName,
-      description: 'Custom Pine Script v6 trading strategy.',
-      category: 'Custom',
+      description: isInd ? 'Custom Pine Script v6 indicator.' : 'Custom Pine Script v6 trading strategy.',
+      category: isInd ? 'Indicator' : 'Custom',
       code,
       builtIn: false,
       updatedAt: Date.now(),
@@ -1603,81 +1651,61 @@ export default function App() {
   };
 
   const handleNewStrategy = useCallback(() => {
-    const newId = `custom-${Date.now()}`;
-    const count = strategies.filter((s) => !s.builtIn).length + 1;
+    const count = strategies.filter((s) => !s.builtIn && s.category !== 'Indicator').length + 1;
+    setNewScriptNameDraft(`Untitled Strategy ${count}`);
+    setNewScriptType('strategy');
+  }, [strategies]);
+
+  const handleNewIndicator = useCallback(
+    (_overlay = true) => {
+      const count = strategies.filter((s) => !s.builtIn && s.category === 'Indicator').length + 1;
+      setNewScriptNameDraft(`Untitled Indicator ${count}`);
+      setNewScriptType('indicator');
+    },
+    [strategies]
+  );
+
+  const handleConfirmNewScript = useCallback(() => {
+    const cleanName = newScriptNameDraft.trim();
+    if (!cleanName || !newScriptType) return;
+    const isInd = newScriptType === 'indicator';
+    const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
     const created: SavedStrategy = {
       id: newId,
-      name: `Untitled Strategy ${count}`,
-      description: 'New Pine Script v6 strategy template.',
-      category: 'Custom',
-      code: NEW_STRATEGY_TEMPLATE,
+      name: cleanName,
+      description: isInd ? 'Custom Pine Script indicator.' : 'Custom Pine Script strategy.',
+      category: isInd ? 'Indicator' : 'Custom',
+      code: '',
       builtIn: false,
       updatedAt: Date.now(),
       defaultSymbol: dataset.symbol,
     };
     setStrategies((prev) => [created, ...prev]);
     setActiveId(newId);
-    setCode(created.code);
-    setAppliedCode(created.code);
+    setCode('');
+    setAppliedCode('');
     setInputOverrides({});
     setStrategyOnChart(true);
     setStrategyVisible(true);
+    setShowWorkspace(false);
     if (layout === 'dock') {
       setDockCollapsed(false);
       setDockTab('editor');
     }
-    showToast('info', 'Created new Pine Script v6 strategy template');
-  }, [strategies, dataset.symbol, showToast, layout]);
-
-  const handleNewIndicator = useCallback(
-    (overlay: boolean) => {
-      const newId = `ind-${Date.now()}`;
-      const count =
-        strategies.filter((s) => !s.builtIn && s.category === 'Indicator').length + 1;
-      const template = overlay
-        ? NEW_INDICATOR_OVERLAY_TEMPLATE
-        : NEW_INDICATOR_OSCILLATOR_TEMPLATE;
-      const label = overlay ? `Untitled Indicator ${count}` : `Untitled Oscillator ${count}`;
-      const created: SavedStrategy = {
-        id: newId,
-        name: label,
-        description: overlay
-          ? 'Custom Pine Script v6 overlay indicator.'
-          : 'Custom Pine Script v6 oscillator indicator.',
-        category: 'Indicator',
-        code: template,
-        builtIn: false,
-        updatedAt: Date.now(),
-        defaultSymbol: dataset.symbol,
-      };
-      setStrategies((prev) => [created, ...prev]);
-      setActiveId(newId);
-      setCode(created.code);
-      setAppliedCode(created.code);
-      setInputOverrides({});
-      setStrategyOnChart(true);
-      setStrategyVisible(true);
-      setShowWorkspace(false);
-      if (layout === 'dock') {
-        setDockCollapsed(false);
-        setDockTab('editor');
-      }
-      showToast(
-        'info',
-        `Created new Pine v6 ${overlay ? 'overlay' : 'oscillator'} indicator`
-      );
-    },
-    [strategies, dataset.symbol, showToast, layout]
-  );
+    setNewScriptType(null);
+    setNewScriptNameDraft('');
+    showToast('info', `Opened empty ${isInd ? 'Indicator' : 'Strategy'}: "${cleanName}"`);
+  }, [newScriptNameDraft, newScriptType, dataset.symbol, layout, showToast]);
 
   const handleImportPine = useCallback(
     (importedCode: string, name: string) => {
-      const newId = `custom-${Date.now()}`;
+      const isInd = /(?:^|\n)\s*indicator\s*\(/.test(importedCode) && !/(?:^|\n)\s*strategy\s*\(/.test(importedCode);
+      const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
       const created: SavedStrategy = {
         id: newId,
         name,
-        description: 'Imported from local .pine file.',
-        category: 'Custom',
+        description: isInd ? 'Imported Pine Script indicator.' : 'Imported from local .pine file.',
+        category: isInd ? 'Indicator' : 'Custom',
         code: importedCode,
         builtIn: false,
         updatedAt: Date.now(),
@@ -1697,9 +1725,16 @@ export default function App() {
   const handleDeleteStrategy = useCallback(
     (id: string) => {
       const target = strategies.find((s) => s.id === id);
-      if (!target || target.builtIn) return;
+      if (!target) return;
       const remaining = strategies.filter((s) => s.id !== id);
-      if (remaining.length === 0) return;
+      if (remaining.length === 0) {
+        setConfirmDeleteScriptId(null);
+        showToast('error', 'At least one strategy must remain in your library.');
+        return;
+      }
+      if (target.builtIn) {
+        markBuiltInStrategyDeleted(target.id);
+      }
       setStrategies(remaining);
       setConfirmDeleteScriptId(null);
       if (activeId === id) {
@@ -1714,6 +1749,17 @@ export default function App() {
     },
     [strategies, activeId, showToast]
   );
+
+  const handleRestoreBuiltInStrategies = useCallback(() => {
+    clearDeletedBuiltInStrategies();
+    setStrategies((prev) => {
+      const existingIds = new Set(prev.map((s) => s.id));
+      const missing = BUILT_IN_STRATEGIES.filter((b) => !existingIds.has(b.id));
+      if (missing.length === 0) return prev;
+      return [...prev, ...missing];
+    });
+    showToast('success', 'Restored default built-in strategies');
+  }, [showToast]);
 
   const pushUndo = useCallback((sym: string, current: ChartDrawing[]) => {
     const stack = undoStackRef.current[sym] ?? [];
@@ -2604,6 +2650,13 @@ export default function App() {
       hlines={pane0HideIndicators ? EMPTY_HLINES : mergedHlines}
       plotShapes={pane0HideIndicators ? EMPTY_PLOT_SHAPES : mergedPlotShapes}
       bgColors={pane0HideIndicators ? EMPTY_BG_COLORS : mergedBgColors}
+      fills={!pane0HideIndicators && showStrategyOverlays ? backtestResult.fills : undefined}
+      polylines={!pane0HideIndicators && showStrategyOverlays ? backtestResult.polylines : undefined}
+      lines={!pane0HideIndicators && showStrategyOverlays ? backtestResult.lines : undefined}
+      boxes={!pane0HideIndicators && showStrategyOverlays ? backtestResult.boxes : undefined}
+      labels={!pane0HideIndicators && showStrategyOverlays ? backtestResult.labels : undefined}
+      lineFills={!pane0HideIndicators && showStrategyOverlays ? backtestResult.lineFills : undefined}
+      barColors={!pane0HideIndicators && showStrategyOverlays ? backtestResult.barColors : undefined}
       trades={!pane0HideIndicators && showStrategyOverlays ? backtestResult.trades : EMPTY_TRADES}
       isDark={theme === 'dark'}
       focusedTradeId={focusedTradeId}
@@ -2622,8 +2675,8 @@ export default function App() {
       magnetMode={magnetMode}
       stayInDrawingMode={stayInDrawingMode}
       hideDrawings={pane0HideDrawings}
-      strategyTitle={backtestResult.config.title || activeStrategy.name}
-      strategyOnChart={!pane0HideIndicators && strategyOnChart}
+      strategyTitle={backtestResult.config.title || activeStrategy?.name || ''}
+      strategyOnChart={!pane0HideIndicators && strategyOnChart && appliedCode.trim().length > 0}
       strategyVisible={strategyVisible}
       onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
       onRemoveStrategy={() => {
@@ -3121,16 +3174,16 @@ export default function App() {
       onNewIndicator={handleNewIndicator}
       onExport={() =>
         downloadTextFile(
-          `${activeStrategy.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pine`,
+          `${(activeStrategy?.name ?? 'pine_script').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pine`,
           code
         )
       }
       onImport={handleImportPine}
-      strategyName={activeStrategy.name}
+      strategyName={activeStrategy?.name ?? 'Untitled Script'}
       isDirty={isDirty}
       isIndicator={backtestResult.config.isIndicator}
-      isBuiltIn={activeStrategy.builtIn}
-      onDelete={() => handleDeleteStrategy(activeStrategy.id)}
+      isBuiltIn={activeStrategy?.builtIn ?? false}
+      onDelete={activeStrategy && strategies.length > 1 ? () => handleDeleteStrategy(activeStrategy.id) : undefined}
       inputs={backtestResult.inputs}
       inputOverrides={inputOverrides}
       onChangeInputOverride={(name, val) =>
@@ -3531,18 +3584,20 @@ export default function App() {
 
           <div className="w-px h-4 bg-[#e4e4e7] dark:bg-[#262629] mx-1 shrink-0" />
 
-          {/* Indicators Dropdown (Technical Indicators + Custom Pine Scripts) */}
+          {/* Indicators & Strategies Navigation Toolbar */}
           <div ref={indicatorsMenuRef} className="relative shrink-0">
+            {/* Indicators Button */}
             <button
               type="button"
               onClick={() => setShowIndicatorsMenu((v) => !v)}
+              title="Indicators & Strategies"
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 showIndicatorsMenu
-                  ? 'bg-[#f4f4f6] dark:bg-[#242428] text-[#111113] dark:text-white'
+                  ? 'bg-[#0fa981]/15 text-[#0fa981]'
                   : 'text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226]'
               }`}
             >
-              <TrendingUp className="w-3.5 h-3.5 text-[#71717a]" />
+              <TrendingUp className="w-3.5 h-3.5 text-[#0fa981]" />
               <span>Indicators</span>
               {quickIndicators.length > 0 && (
                 <span className="text-[11px] font-mono text-[#0fa981]">
@@ -3552,311 +3607,628 @@ export default function App() {
               <ChevronDown className="w-3 h-3 text-[#71717a]" />
             </button>
 
+            {/* Dropdown Popover */}
             {showIndicatorsMenu && (
-              <div className="absolute left-0 top-full mt-1.5 z-40 w-80 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-2">
-                {/* Search bar */}
-                <div className="px-3 pb-2 border-b border-[#e4e4e7] dark:border-[#262629]">
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-[#71717a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={indicatorSearch}
-                      onChange={(e) => setIndicatorSearch(e.target.value)}
-                      placeholder="Search indicators (SMC, FVG, EMA...)"
-                      className="w-full pl-8 pr-6 py-1.5 text-xs rounded-lg border border-[#e4e4e7] dark:border-[#2c2c30] bg-[#f4f4f6] dark:bg-[#121212] text-[#111113] dark:text-[#f0f0f2] placeholder:text-[#71717a] focus:outline-none focus:border-[#0fa981]"
-                    />
-                    {indicatorSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setIndicatorSearch('')}
-                        aria-label="Clear indicator search"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Active Strategy Switcher inside Indicators Menu */}
-                <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] flex items-center gap-1.5">
-                  <select
-                    value={activeStrategy.id}
-                    onChange={(e) => {
-                      setConfirmDeleteScriptId(null);
-                      handleSelectStrategy(e.target.value);
-                    }}
-                    aria-label="Select Pine Script strategy"
-                    className="flex-1 min-w-0 px-2 py-1 text-xs font-medium bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#2c2c30] rounded-lg text-[#111113] dark:text-[#e4e4e7] focus:outline-none focus:border-[#0fa981] cursor-pointer"
+              <div className="absolute left-0 top-full mt-1.5 z-40 w-96 rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#1a1a1d] shadow-2xl py-2 flex flex-col max-h-[520px]">
+                {/* Clean Top Tab Switcher */}
+                <div className="flex border-b border-[#e4e4e7] dark:border-[#262629] px-3 pb-2 gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIndicatorsMenuTab('indicators')}
+                    className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      indicatorsMenuTab === 'indicators'
+                        ? 'bg-[#0fa981]/15 text-[#0fa981]'
+                        : 'text-[#71717a] hover:text-[#111113] dark:hover:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#242428]'
+                    }`}
                   >
-                    {strategies.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  {!activeStrategy.builtIn && (
-                    confirmDeleteScriptId === `top:${activeStrategy.id}` ? (
-                      <div className="inline-flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteStrategy(activeStrategy.id)}
-                          className="px-2 py-1 text-[10px] font-semibold text-white bg-[#e53945] rounded-md cursor-pointer"
-                        >
-                          Del
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteScriptId(null)}
-                          className="text-[10px] text-[#71717a] cursor-pointer"
-                        >
-                          No
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteScriptId(`top:${activeStrategy.id}`)}
-                        title={`Delete "${activeStrategy.name}"`}
-                        aria-label={`Delete ${activeStrategy.name}`}
-                        className="p-1 text-[#71717a] hover:text-[#e53945] hover:bg-[#e53945]/10 rounded-md cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )
-                  )}
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    <span>Indicators</span>
+                    {quickIndicators.length > 0 && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#0fa981]/20 font-mono">
+                        {quickIndicators.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIndicatorsMenuTab('strategies')}
+                    className={`flex-1 py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                      indicatorsMenuTab === 'strategies'
+                        ? 'bg-[#2962ff]/15 text-[#2962ff] dark:text-[#5b8cff]'
+                        : 'text-[#71717a] hover:text-[#111113] dark:hover:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#242428]'
+                    }`}
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>Strategies</span>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-[#2962ff]/20 font-mono">
+                      {builtinStrategies.length + customStrategies.length}
+                    </span>
+                  </button>
                 </div>
 
-                {/* Grouped Catalog List */}
-                <div className="max-h-80 overflow-y-auto py-1">
-                  {(['LuxAlgo', 'Classic'] as const).map((group) => {
-                    const q = indicatorSearch.trim().toLowerCase();
-                    const items = INDICATOR_CATALOG.filter(
-                      (m) =>
-                        m.group === group &&
-                        (!q ||
-                          m.name.toLowerCase().includes(q) ||
-                          m.shortName.toLowerCase().includes(q) ||
-                          m.description.toLowerCase().includes(q) ||
-                          m.group.toLowerCase().includes(q))
-                    );
-                    if (items.length === 0) return null;
-                    return (
-                      <div key={group} className="mb-1 last:mb-0">
-                        <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
-                          <span>{group === 'LuxAlgo' ? 'LuxAlgo Top 10' : 'Classic Indicators'}</span>
-                          <span className="font-mono font-normal">{items.length}</span>
-                        </div>
-                        {items.map((meta) => {
-                          const activeCount = quickIndicators.filter((i) => i.type === meta.type).length;
-                          const dotColor = String(meta.defaultParams.color ?? '#0fa981');
-                          return (
-                            <button
-                              key={meta.type}
-                              type="button"
-                              onClick={() => handleAddQuickIndicator(meta.type)}
-                              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] text-[#111113] dark:text-[#e4e4e7] cursor-pointer group text-left"
-                            >
-                              <span className="flex items-start gap-2 min-w-0">
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0 mt-1"
-                                  style={{ backgroundColor: dotColor }}
-                                />
-                                <span className="min-w-0">
-                                  <span className="flex items-center gap-1.5">
-                                    <span className="truncate font-medium">{meta.name}</span>
-                                    {activeCount > 0 && (
-                                      <span className="text-[10px] font-mono text-[#0fa981]">
-                                        ×{activeCount}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <span className="block text-[10px] text-[#71717a] truncate">
-                                    {meta.description}
-                                  </span>
-                                </span>
-                              </span>
-                              <span className="inline-flex items-center gap-1 shrink-0">
-                                <span className="text-[10px] text-[#71717a]">{meta.category}</span>
-                                <Plus className="w-3.5 h-3.5 text-[#71717a] group-hover:text-[#0fa981]" />
-                              </span>
-                            </button>
-                          );
-                        })}
+
+                {/* TAB 1: INDICATORS */}
+                {indicatorsMenuTab === 'indicators' && (
+                  <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                    {/* Search bar */}
+                    <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] shrink-0">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#71717a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={indicatorSearch}
+                          onChange={(e) => setIndicatorSearch(e.target.value)}
+                          placeholder="Search indicators (EMA, RSI, MACD, Bollinger...)"
+                          className="w-full pl-8 pr-6 py-1.5 text-xs rounded-lg border border-[#e4e4e7] dark:border-[#2c2c30] bg-[#f4f4f6] dark:bg-[#121212] text-[#111113] dark:text-[#f0f0f2] placeholder:text-[#71717a] focus:outline-none focus:border-[#0fa981]"
+                        />
+                        {indicatorSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setIndicatorSearch('')}
+                            aria-label="Clear indicator search"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
-
-                {quickIndicators.length > 0 && (
-                  <>
-                    <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
-                    <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#71717a]">
-                      <span>Active on Chart ({quickIndicators.length})</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuickIndicators([]);
-                          setEditingIndicatorId(null);
-                        }}
-                        className="text-[#0fa981] hover:underline cursor-pointer font-normal"
-                      >
-                        Clear
-                      </button>
                     </div>
-                    <div className="max-h-36 overflow-y-auto">
-                      {quickIndicators.map((inst) => {
-                        const label = formatIndicatorLabel(inst);
-                        const color = getIndicatorColor(inst);
-                        return (
-                          <div
-                            key={inst.id}
-                            className="px-3 py-1 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428]"
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{
-                                  backgroundColor: color,
-                                  opacity: inst.visible ? 1 : 0.35,
-                                }}
-                              />
-                              <span
-                                className={`truncate font-mono text-[11px] ${
-                                  inst.visible
-                                    ? 'text-[#111113] dark:text-[#e4e4e7]'
-                                    : 'text-[#71717a] line-through'
-                                }`}
-                              >
-                                {label}
-                              </span>
-                            </span>
-                            <span className="inline-flex items-center gap-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleQuickIndicatorVisible(inst.id)}
-                                title={inst.visible ? `Hide ${label}` : `Show ${label}`}
-                                aria-label={inst.visible ? `Hide ${label}` : `Show ${label}`}
-                                className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
-                              >
-                                {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowIndicatorsMenu(false);
-                                  setEditingIndicatorId(inst.id);
-                                }}
-                                title={`${label} settings`}
-                                aria-label={`${label} settings`}
-                                className="p-1 rounded text-[#71717a] hover:text-[#0fa981] cursor-pointer"
-                              >
-                                <Settings className="w-3 h-3" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveQuickIndicator(inst.id)}
-                                title={`Remove ${label}`}
-                                aria-label={`Remove ${label}`}
-                                className="p-1 rounded text-[#71717a] hover:text-[#e53945] cursor-pointer"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
 
-                <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowIndicatorsMenu(false);
-                    handleNewIndicator(true);
-                  }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#0fa981] hover:bg-[#f4f4f6] dark:hover:bg-[#242428] cursor-pointer"
-                >
-                  <span>+ New Pine Indicator</span>
-                  <span className="text-[10px] text-[#71717a]">Overlay</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowIndicatorsMenu(false);
-                    handleNewIndicator(false);
-                  }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#a855f7] hover:bg-[#f4f4f6] dark:hover:bg-[#242428] cursor-pointer"
-                >
-                  <span>+ New Pine Oscillator</span>
-                  <span className="text-[10px] text-[#71717a]">Sub-pane</span>
-                </button>
-
-                {strategies.some((s) => !s.builtIn) && (
-                  <>
-                    <div className="my-1.5 border-t border-[#e4e4e7] dark:border-[#262629]" />
-                    <div className="px-3 py-1 text-[11px] font-semibold text-[#71717a]">
-                      My Custom Scripts
-                    </div>
-                    <div className="max-h-36 overflow-y-auto">
-                      {strategies
-                        .filter((s) => !s.builtIn)
-                        .map((s) => (
-                          <div
-                            key={s.id}
-                            className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] ${
-                              s.id === activeStrategy.id ? 'bg-[#0fa981]/10' : ''
-                            }`}
-                          >
+                    {/* Scrollable list */}
+                    <div className="overflow-y-auto flex-1 py-1">
+                      {/* Active Indicators on Chart */}
+                      {quickIndicators.length > 0 && (
+                        <div className="mb-2 pb-2 border-b border-[#e4e4e7] dark:border-[#262629]">
+                          <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#71717a]">
+                            <span>Active on Chart ({quickIndicators.length})</span>
                             <button
                               type="button"
                               onClick={() => {
-                                handleSelectStrategy(s.id);
-                                setShowIndicatorsMenu(false);
+                                setQuickIndicators([]);
+                                setEditingIndicatorId(null);
                               }}
-                              className="min-w-0 flex-1 text-left truncate text-[#111113] dark:text-[#e4e4e7] cursor-pointer"
-                              title={s.name}
+                              className="text-[#0fa981] hover:underline cursor-pointer font-normal text-[11px]"
                             >
-                              {s.name}
+                              Clear all
                             </button>
-                            {confirmDeleteScriptId === `menu:${s.id}` ? (
-                              <div className="inline-flex items-center gap-1 shrink-0">
+                          </div>
+                          <div>
+                            {quickIndicators.map((inst) => {
+                              const label = formatIndicatorLabel(inst);
+                              const color = getIndicatorColor(inst);
+                              return (
+                                <div
+                                  key={inst.id}
+                                  className="px-3 py-1 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428]"
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: color,
+                                        opacity: inst.visible ? 1 : 0.35,
+                                      }}
+                                    />
+                                    <span
+                                      className={`truncate font-mono text-[11px] ${
+                                        inst.visible
+                                          ? 'text-[#111113] dark:text-[#e4e4e7]'
+                                          : 'text-[#71717a] line-through'
+                                      }`}
+                                    >
+                                      {label}
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleQuickIndicatorVisible(inst.id)}
+                                      title={inst.visible ? `Hide ${label}` : `Show ${label}`}
+                                      aria-label={inst.visible ? `Hide ${label}` : `Show ${label}`}
+                                      className="p-1 rounded text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                                    >
+                                      {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setShowIndicatorsMenu(false);
+                                        setEditingIndicatorId(inst.id);
+                                      }}
+                                      title={`${label} settings`}
+                                      aria-label={`${label} settings`}
+                                      className="p-1 rounded text-[#71717a] hover:text-[#0fa981] cursor-pointer"
+                                    >
+                                      <Settings className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveQuickIndicator(inst.id)}
+                                      title={`Remove ${label}`}
+                                      aria-label={`Remove ${label}`}
+                                      className="p-1 rounded text-[#71717a] hover:text-[#e53945] cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Technical Indicators Catalog */}
+                      {(['LuxAlgo', 'Classic'] as const).map((group) => {
+                        const q = indicatorSearch.trim().toLowerCase();
+                        const items = INDICATOR_CATALOG.filter(
+                          (m) =>
+                            m.group === group &&
+                            (!q ||
+                              m.name.toLowerCase().includes(q) ||
+                              m.shortName.toLowerCase().includes(q) ||
+                              m.description.toLowerCase().includes(q) ||
+                              m.group.toLowerCase().includes(q))
+                        );
+                        if (items.length === 0) return null;
+                        return (
+                          <div key={group} className="mb-2 last:mb-0">
+                            <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
+                              <span>{group === 'LuxAlgo' ? 'LuxAlgo Top 10' : 'Classic Indicators'}</span>
+                              <span className="font-mono font-normal">{items.length}</span>
+                            </div>
+                            {items.map((meta) => {
+                              const activeCount = quickIndicators.filter((i) => i.type === meta.type).length;
+                              const dotColor = String(meta.defaultParams.color ?? '#0fa981');
+                              return (
+                                <button
+                                  key={meta.type}
+                                  type="button"
+                                  onClick={() => handleAddQuickIndicator(meta.type)}
+                                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] text-[#111113] dark:text-[#e4e4e7] cursor-pointer group text-left"
+                                >
+                                  <span className="flex items-start gap-2 min-w-0">
+                                    <span
+                                      className="w-2 h-2 rounded-full shrink-0 mt-1"
+                                      style={{ backgroundColor: dotColor }}
+                                    />
+                                    <span className="min-w-0">
+                                      <span className="flex items-center gap-1.5">
+                                        <span className="truncate font-medium">{meta.name}</span>
+                                        {activeCount > 0 && (
+                                          <span className="text-[10px] font-mono text-[#0fa981]">
+                                            ×{activeCount}
+                                          </span>
+                                        )}
+                                      </span>
+                                      <span className="block text-[10px] text-[#71717a] truncate">
+                                        {meta.description}
+                                      </span>
+                                    </span>
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 shrink-0">
+                                    <span className="text-[10px] text-[#71717a]">{meta.category}</span>
+                                    <Plus className="w-3.5 h-3.5 text-[#71717a] group-hover:text-[#0fa981]" />
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+
+                      {/* Custom Pine Indicators */}
+                      {customIndicators.length > 0 && (
+                        <div className="mt-2 pt-2 border-t border-[#e4e4e7] dark:border-[#262629]">
+                          <div className="px-3 py-1 flex items-center justify-between text-[11px] font-semibold text-[#71717a]">
+                            <span>Custom Pine Indicators ({customIndicators.length})</span>
+                          </div>
+                          <div>
+                            {customIndicators.map((s) => {
+                              const isActive = activeStrategy ? s.id === activeStrategy.id : false;
+                              return (
+                                <div
+                                  key={s.id}
+                                  className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] ${
+                                    isActive ? 'bg-[#0fa981]/10 text-[#0fa981]' : ''
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectStrategy(s.id);
+                                      setShowIndicatorsMenu(false);
+                                    }}
+                                    className="min-w-0 flex-1 text-left truncate cursor-pointer font-medium"
+                                    title={s.name}
+                                  >
+                                    <div className="truncate">{s.name}</div>
+                                    <div className="text-[10px] text-[#71717a] font-normal truncate">
+                                      {s.description || 'Pine Script indicator'}
+                                    </div>
+                                  </button>
+                                  {confirmDeleteScriptId === `ind:${s.id}` ? (
+                                    <div className="inline-flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteStrategy(s.id)}
+                                        className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
+                                      >
+                                        Del
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteScriptId(null)}
+                                        className="text-[10px] text-[#71717a] cursor-pointer"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConfirmDeleteScriptId(`ind:${s.id}`);
+                                      }}
+                                      title={`Delete ${s.name}`}
+                                      aria-label={`Delete ${s.name}`}
+                                      className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Bottom Action: New Indicator */}
+                    <div className="p-2 border-t border-[#e4e4e7] dark:border-[#262629] shrink-0 bg-[#fbfbfa] dark:bg-[#151518]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowIndicatorsMenu(false);
+                          handleNewIndicator(true);
+                        }}
+                        className="w-full py-1.5 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-[#0fa981] hover:bg-[#0d9470] transition-colors cursor-pointer shadow-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New Indicator</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: STRATEGIES */}
+                {indicatorsMenuTab === 'strategies' && (
+                  <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+                    {/* Strategy Search */}
+                    <div className="px-3 py-2 border-b border-[#e4e4e7] dark:border-[#262629] shrink-0">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-[#71717a] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={strategySearch}
+                          onChange={(e) => setStrategySearch(e.target.value)}
+                          placeholder="Search strategies (EMA Crossover, RSI, MACD...)"
+                          className="w-full pl-8 pr-6 py-1.5 text-xs rounded-lg border border-[#e4e4e7] dark:border-[#2c2c30] bg-[#f4f4f6] dark:bg-[#121212] text-[#111113] dark:text-[#f0f0f2] placeholder:text-[#71717a] focus:outline-none focus:border-[#2962ff]"
+                        />
+                        {strategySearch && (
+                          <button
+                            type="button"
+                            onClick={() => setStrategySearch('')}
+                            aria-label="Clear strategy search"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Scrollable strategies list */}
+                    <div className="overflow-y-auto flex-1 py-1">
+                      {/* Active Strategy Card */}
+                      {activeStrategy ? (
+                      <div className="px-3 py-2 mb-2 bg-[#f4f4f6]/70 dark:bg-[#202024]/70 border-b border-[#e4e4e7] dark:border-[#262629]">
+                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a] mb-1.5">
+                          <span>Active on Chart</span>
+                          <span className="flex items-center gap-1">
+                            <span className={`w-1.5 h-1.5 rounded-full ${strategyOnChart ? 'bg-[#2962ff]' : 'bg-[#71717a]'}`} />
+                            <span className={`font-medium lowercase ${strategyOnChart ? 'text-[#2962ff]' : 'text-[#71717a]'}`}>
+                              {strategyOnChart ? 'applied' : 'loaded'}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-xs text-[#111113] dark:text-white truncate">
+                              {activeStrategy.name}
+                            </div>
+                            <div className="text-[10px] text-[#71717a] truncate mt-0.5">
+                              {activeStrategy.category} · {activeStrategy.builtIn ? 'Built-in template' : 'Custom strategy'}
+                            </div>
+                          </div>
+                          <div className="inline-flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setStrategyVisible((v) => !v)}
+                              title={strategyVisible ? 'Hide strategy overlays' : 'Show strategy overlays'}
+                              className="p-1.5 rounded-md hover:bg-white dark:hover:bg-[#28282c] text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
+                            >
+                              {strategyVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                            </button>
+                            {strategies.length > 1 && (
+                              confirmDeleteScriptId === `active:${activeStrategy.id}` ? (
+                                <div className="inline-flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStrategy(activeStrategy.id)}
+                                    className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
+                                  >
+                                    Del
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteScriptId(null)}
+                                    className="text-[10px] text-[#71717a] cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteStrategy(s.id)}
-                                  className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
+                                  onClick={() => setConfirmDeleteScriptId(`active:${activeStrategy.id}`)}
+                                  title={`Delete "${activeStrategy.name}"`}
+                                  aria-label={`Delete "${activeStrategy.name}"`}
+                                  className="p-1.5 rounded-md hover:bg-[#e53945]/10 text-[#71717a] hover:text-[#e53945] cursor-pointer"
                                 >
-                                  Del
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteScriptId(null)}
-                                  className="text-[10px] text-[#71717a] cursor-pointer"
-                                >
-                                  No
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setConfirmDeleteScriptId(`menu:${s.id}`);
-                                }}
-                                title={`Delete ${s.name}`}
-                                aria-label={`Delete ${s.name}`}
-                                className="p-0.5 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              )
                             )}
                           </div>
-                        ))}
+                        </div>
+                      </div>
+                      ) : (
+                        <div className="px-3 py-2 mb-2 bg-[#f4f4f6]/50 dark:bg-[#202024]/50 border-b border-[#e4e4e7] dark:border-[#262629] text-[11px] text-[#71717a]">
+                          No strategy loaded in editor. Select one below or write your own Pine Script.
+                        </div>
+                      )}
+
+                      {/* Built-in Strategies */}
+                      {(() => {
+                        const q = strategySearch.trim().toLowerCase();
+                        const items = builtinStrategies.filter(
+                          (s) =>
+                            !q ||
+                            s.name.toLowerCase().includes(q) ||
+                            s.description.toLowerCase().includes(q) ||
+                            s.category.toLowerCase().includes(q)
+                        );
+                        const hasDeletedBuiltIns = builtinStrategies.length < BUILT_IN_STRATEGIES.length;
+                        if (items.length === 0 && !hasDeletedBuiltIns) return null;
+                        if (items.length === 0 && q) return null;
+                        return (
+                          <div className="mb-2">
+                            <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
+                              <span>Built-in Strategies</span>
+                              <div className="flex items-center gap-2">
+                                {hasDeletedBuiltIns && (
+                                  <button
+                                    type="button"
+                                    onClick={handleRestoreBuiltInStrategies}
+                                    className="text-[10px] font-medium normal-case tracking-normal text-[#2962ff] hover:underline cursor-pointer"
+                                  >
+                                    Restore defaults
+                                  </button>
+                                )}
+                                <span className="font-mono font-normal">{items.length}</span>
+                              </div>
+                            </div>
+                            {items.map((s) => {
+                              const isActive = activeStrategy ? s.id === activeStrategy.id : false;
+                              return (
+                                <div
+                                  key={s.id}
+                                  className={`group px-3 py-2 flex items-start justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#242428] transition-colors ${
+                                    isActive ? 'bg-[#2962ff]/10' : ''
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectStrategy(s.id);
+                                      setShowIndicatorsMenu(false);
+                                    }}
+                                    className="min-w-0 flex-1 text-left cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <span
+                                        className={`font-semibold text-xs truncate ${
+                                          isActive
+                                            ? 'text-[#2962ff] dark:text-[#5b8cff]'
+                                            : 'text-[#111113] dark:text-[#e4e4e7]'
+                                        }`}
+                                      >
+                                        {s.name}
+                                      </span>
+                                      <span className="text-[9px] font-medium px-1.5 py-0.2 rounded bg-[#f4f4f6] dark:bg-[#28282c] text-[#71717a]">
+                                        {s.category}
+                                      </span>
+                                    </div>
+                                    <p className="text-[10px] text-[#71717a] line-clamp-1 mt-0.5">
+                                      {s.description}
+                                    </p>
+                                  </button>
+                                  <div className="inline-flex items-center gap-1.5 shrink-0 mt-0.5">
+                                    {confirmDeleteScriptId === `strat:${s.id}` ? (
+                                      <div className="inline-flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteStrategy(s.id)}
+                                          className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
+                                        >
+                                          Del
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteScriptId(null)}
+                                          className="text-[10px] text-[#71717a] cursor-pointer"
+                                        >
+                                          No
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        {isActive ? (
+                                          <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#2962ff] dark:text-[#5b8cff]">
+                                            <Check className="w-3.5 h-3.5" />
+                                            Active
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleSelectStrategy(s.id);
+                                              setShowIndicatorsMenu(false);
+                                            }}
+                                            className="text-[10px] text-[#71717a] hover:text-[#2962ff] cursor-pointer"
+                                          >
+                                            Select
+                                          </button>
+                                        )}
+                                        {strategies.length > 1 && (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setConfirmDeleteScriptId(`strat:${s.id}`);
+                                            }}
+                                            title={`Delete ${s.name}`}
+                                            aria-label={`Delete ${s.name}`}
+                                            className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
+                      {/* Custom Strategies */}
+                      {(() => {
+                        const q = strategySearch.trim().toLowerCase();
+                        const items = customStrategies.filter(
+                          (s) =>
+                            !q ||
+                            s.name.toLowerCase().includes(q) ||
+                            s.description.toLowerCase().includes(q)
+                        );
+                        return (
+                          <div className="mt-2 pt-2 border-t border-[#e4e4e7] dark:border-[#262629]">
+                            <div className="px-3 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a]">
+                              <span>Custom Strategies</span>
+                              <span className="font-mono font-normal">{items.length}</span>
+                            </div>
+                            {items.length === 0 ? (
+                              <div className="px-3 py-3 text-center text-xs text-[#71717a]">
+                                {strategySearch ? 'No matching custom strategies.' : 'No custom strategies yet.'}
+                              </div>
+                            ) : (
+                              items.map((s) => {
+                                const isActive = activeStrategy ? s.id === activeStrategy.id : false;
+                                return (
+                                  <div
+                                    key={s.id}
+                                    className={`px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#242428] ${
+                                      isActive ? 'bg-[#2962ff]/10 text-[#2962ff]' : ''
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleSelectStrategy(s.id);
+                                        setShowIndicatorsMenu(false);
+                                      }}
+                                      className="min-w-0 flex-1 text-left truncate cursor-pointer font-medium"
+                                      title={s.name}
+                                    >
+                                      <div className="truncate">{s.name}</div>
+                                      <div className="text-[10px] text-[#71717a] font-normal truncate">
+                                        {s.description || 'Pine Script strategy'}
+                                      </div>
+                                    </button>
+                                    {confirmDeleteScriptId === `strat:${s.id}` ? (
+                                      <div className="inline-flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteStrategy(s.id)}
+                                          className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
+                                        >
+                                          Del
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteScriptId(null)}
+                                          className="text-[10px] text-[#71717a] cursor-pointer"
+                                        >
+                                          No
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setConfirmDeleteScriptId(`strat:${s.id}`);
+                                        }}
+                                        title={`Delete ${s.name}`}
+                                        aria-label={`Delete ${s.name}`}
+                                        className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
-                  </>
+
+                    {/* Bottom Action: New Strategy */}
+                    <div className="p-2 border-t border-[#e4e4e7] dark:border-[#262629] shrink-0 bg-[#fbfbfa] dark:bg-[#151518]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowIndicatorsMenu(false);
+                          handleNewStrategy();
+                        }}
+                        className="w-full py-1.5 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-[#2962ff] hover:bg-[#1e53e5] transition-colors cursor-pointer shadow-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>New Strategy</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
+
+
               </div>
             )}
           </div>
@@ -4050,8 +4422,8 @@ export default function App() {
         {showWorkspace && (
           <PairWorkspace
             strategies={strategies}
-            activeStrategyId={activeStrategy.id}
-            activeCode={code}
+            activeStrategyId={activeStrategy?.id ?? strategies[0]?.id ?? ''}
+            activeCode={activeStrategy ? code : strategies[0]?.code ?? ''}
             defaultExchange={exchange}
             defaultTimeframe={interval}
             defaultRange={range}
@@ -4078,7 +4450,7 @@ export default function App() {
               setBacktestEndDate(eDate);
               setUsingCustomSince(Boolean(sDate && isCryptoPair(sym)));
               setFocusedTradeId(null);
-              if (sId !== activeStrategy.id) {
+              if (sId !== (activeStrategy?.id ?? '')) {
                 const chosen = strategies.find((s) => s.id === sId);
                 if (chosen) {
                   setActiveId(chosen.id);
@@ -4284,15 +4656,17 @@ export default function App() {
                   <span className="hidden sm:inline text-[11px] font-mono text-[#71717a]">
                     Pine v{backtestResult.config.pineVersion}
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleRunBacktest}
-                    title="Apply Pine script strategy to chart"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0fa981] hover:bg-[#0d9470] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3 fill-current" />
-                    <span>{strategyOnChart ? 'Add to Chart' : 'Restore'}</span>
-                  </button>
+                  {(dockCollapsed || dockTab !== 'editor') && (
+                    <button
+                      type="button"
+                      onClick={handleRunBacktest}
+                      title="Apply Pine script strategy to chart"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0fa981] hover:bg-[#0d9470] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Play className="w-3 h-3 fill-current" />
+                      <span>{strategyOnChart || appliedCode.trim().length === 0 ? 'Add to Chart' : 'Restore'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -4526,8 +4900,8 @@ export default function App() {
             symbol={dataset.symbol}
             drawings={symbolDrawings}
             indicatorChips={quickIndicatorChips}
-            strategyTitle={backtestResult.config.title || activeStrategy.name}
-            strategyOnChart={strategyOnChart}
+            strategyTitle={backtestResult.config.title || activeStrategy?.name || ''}
+            strategyOnChart={strategyOnChart && appliedCode.trim().length > 0}
             strategyVisible={strategyVisible}
             activePosition={activePaperPosition}
             onFocusDrawing={(id) => {
@@ -4778,11 +5152,18 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setShowIndicatorsMenu((v) => !v)}
+            onClick={() => {
+              if (showIndicatorsMenu && indicatorsMenuTab === 'indicators') {
+                setShowIndicatorsMenu(false);
+              } else {
+                setIndicatorsMenuTab('indicators');
+                setShowIndicatorsMenu(true);
+              }
+            }}
             title="Indicators Library"
             aria-label="Open indicators library"
             className={`w-8 h-8 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
-              showIndicatorsMenu
+              showIndicatorsMenu && indicatorsMenuTab === 'indicators'
                 ? 'bg-[#0fa981]/15 text-[#0fa981]'
                 : 'text-[#71717a] dark:text-[#9a9aa0] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] hover:text-[#111113] dark:hover:text-white'
             }`}
@@ -4920,6 +5301,50 @@ export default function App() {
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded-md cursor-pointer"
               >
                 Save Copy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* New Indicator / Strategy Name Modal */}
+      {newScriptType && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#18181a] p-5 shadow-2xl">
+            <h2 className="text-sm font-semibold text-[#111113] dark:text-white">
+              {newScriptType === 'indicator' ? 'New Indicator' : 'New Strategy'}
+            </h2>
+            <label className="block text-xs font-medium text-[#71717a] mt-2 mb-1">
+              {newScriptType === 'indicator' ? 'Indicator name' : 'Strategy name'}
+            </label>
+            <input
+              type="text"
+              autoFocus
+              value={newScriptNameDraft}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setNewScriptNameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleConfirmNewScript();
+                if (e.key === 'Escape') setNewScriptType(null);
+              }}
+              placeholder={newScriptType === 'indicator' ? 'Indicator name' : 'Strategy name'}
+              className="w-full px-3 py-2 text-sm bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#262629] rounded-md text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+            />
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setNewScriptType(null)}
+                className="px-3 py-1.5 text-xs font-medium text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629] rounded-md cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmNewScript}
+                disabled={!newScriptNameDraft.trim()}
+                className="px-3.5 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] disabled:opacity-50 disabled:cursor-not-allowed rounded-md cursor-pointer"
+              >
+                Create
               </button>
             </div>
           </div>

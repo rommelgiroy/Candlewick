@@ -158,6 +158,28 @@ const INTRADAY_TIMEFRAMES = new Set([
   '12h',
 ]);
 
+const MAX_OHLCV_LIMIT = 5000;
+const TIMEFRAME_MS: Record<string, number> = {
+  '1m': 60_000,
+  '3m': 180_000,
+  '5m': 300_000,
+  '15m': 900_000,
+  '30m': 1_800_000,
+  '1h': 3_600_000,
+  '2h': 7_200_000,
+  '4h': 14_400_000,
+  '6h': 21_600_000,
+  '12h': 43_200_000,
+  '1d': 86_400_000,
+  '3d': 259_200_000,
+  '1w': 604_800_000,
+  '1M': 2_592_000_000,
+};
+
+function timeframeToMs(tf: string): number {
+  return TIMEFRAME_MS[tf] ?? 86_400_000;
+}
+
 const exchangeInstances = new Map<string, Exchange>();
 
 function getCcxtExchange(id: string): Exchange {
@@ -240,7 +262,7 @@ async function createApp() {
     const rawSymbol = String(req.query.symbol ?? 'BTC/USDT').trim().toUpperCase();
     const timeframe = String(req.query.timeframe ?? '15m').trim();
     const limitParam = Number(req.query.limit ?? 500);
-    const limit = Number.isFinite(limitParam) ? Math.max(30, Math.min(1000, Math.round(limitParam))) : 500;
+    const limit = Number.isFinite(limitParam) ? Math.max(30, Math.min(MAX_OHLCV_LIMIT, Math.round(limitParam))) : 500;
     const sinceRaw = req.query.since ? String(req.query.since).trim() : '';
     let sinceMs: number | undefined;
     if (sinceRaw) {
@@ -286,34 +308,105 @@ async function createApp() {
         return;
       }
 
-      const rawCandles = await ex.fetchOHLCV(resolvedSymbol, timeframe, sinceMs, limit);
-      const bars: OHLCVBar[] = [];
-      for (const row of rawCandles) {
-        const [tsMs, o, h, l, c, v] = row;
-        if (
-          typeof tsMs !== 'number' ||
-          typeof o !== 'number' ||
-          typeof h !== 'number' ||
-          typeof l !== 'number' ||
-          typeof c !== 'number' ||
-          !Number.isFinite(o) ||
-          !Number.isFinite(h) ||
-          !Number.isFinite(l) ||
-          !Number.isFinite(c)
-        ) {
-          continue;
+      const PAGE_LIMIT = 1000;
+      const barMap = new Map<number, OHLCVBar>();
+      const appendRows = (rows: unknown[]): { minMs: number; maxMs: number; added: number } => {
+        let minMs = Infinity;
+        let maxMs = -1;
+        let added = 0;
+        for (const row of rows) {
+          if (!Array.isArray(row)) continue;
+          const [tsMs, o, h, l, c, v] = row;
+          if (
+            typeof tsMs !== 'number' ||
+            typeof o !== 'number' ||
+            typeof h !== 'number' ||
+            typeof l !== 'number' ||
+            typeof c !== 'number' ||
+            !Number.isFinite(o) ||
+            !Number.isFinite(h) ||
+            !Number.isFinite(l) ||
+            !Number.isFinite(c)
+          ) {
+            continue;
+          }
+          if (tsMs < minMs) minMs = tsMs;
+          if (tsMs > maxMs) maxMs = tsMs;
+          const timeSec = Math.floor(tsMs / 1000);
+          if (!barMap.has(timeSec)) added++;
+          barMap.set(timeSec, {
+            time: timeSec,
+            date: formatBarDate(timeSec, timeframe),
+            open: roundPrice(o),
+            high: roundPrice(Math.max(o, h, l, c)),
+            low: roundPrice(Math.min(o, h, l, c)),
+            close: roundPrice(c),
+            volume: typeof v === 'number' && Number.isFinite(v) ? Number(Math.max(0, v).toFixed(4)) : 0,
+          });
         }
-        const timeSec = Math.floor(tsMs / 1000);
-        bars.push({
-          time: timeSec,
-          date: formatBarDate(timeSec, timeframe),
-          open: roundPrice(o),
-          high: roundPrice(Math.max(o, h, l, c)),
-          low: roundPrice(Math.min(o, h, l, c)),
-          close: roundPrice(c),
-          volume: typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(4)) : 0,
-        });
+        return { minMs, maxMs, added };
+      };
+
+      if (limit <= PAGE_LIMIT) {
+        const rawCandles = await ex.fetchOHLCV(resolvedSymbol, timeframe, sinceMs, limit);
+        if (Array.isArray(rawCandles)) {
+          appendRows(rawCandles);
+        }
+      } else {
+        const MAX_PAGES = 16;
+        const tfMs = timeframeToMs(timeframe);
+        if (sinceMs !== undefined) {
+          let cursorMs = sinceMs;
+          let lastSeenMs = -1;
+          for (let page = 0; page < MAX_PAGES && barMap.size < limit; page++) {
+            let rawCandles: unknown[];
+            try {
+              rawCandles = await ex.fetchOHLCV(resolvedSymbol, timeframe, cursorMs, PAGE_LIMIT);
+            } catch (pageErr) {
+              if (page === 0) throw pageErr;
+              break;
+            }
+            if (!Array.isArray(rawCandles) || rawCandles.length === 0) break;
+            const { maxMs, added } = appendRows(rawCandles);
+            if (maxMs <= lastSeenMs || added === 0 || rawCandles.length < 2) break;
+            lastSeenMs = maxMs;
+            cursorMs = maxMs + 1;
+          }
+        } else {
+          let cursorEndMs = Date.now();
+          let lastMinMs = Infinity;
+          let stepBars = PAGE_LIMIT;
+          for (let page = 0; page < MAX_PAGES && barMap.size < limit; page++) {
+            const windowSince = Math.max(0, cursorEndMs - stepBars * tfMs);
+            let rawCandles: unknown[];
+            try {
+              rawCandles = await ex.fetchOHLCV(
+                resolvedSymbol,
+                timeframe,
+                page === 0 ? undefined : windowSince,
+                PAGE_LIMIT
+              );
+            } catch (pageErr) {
+              if (page === 0) throw pageErr;
+              break;
+            }
+            if (!Array.isArray(rawCandles) || rawCandles.length === 0) break;
+            if (page === 0 && rawCandles.length >= 50 && rawCandles.length < PAGE_LIMIT) {
+              stepBars = rawCandles.length;
+            }
+            const { minMs, added } = appendRows(rawCandles);
+            if (!Number.isFinite(minMs) || minMs >= lastMinMs || added === 0) break;
+            lastMinMs = minMs;
+            cursorEndMs = minMs - 1;
+            if (rawCandles.length < 2) break;
+          }
+        }
       }
+
+      const sortedBars = Array.from(barMap.values()).sort((a, b) => a.time - b.time);
+      const bars = sinceMs !== undefined
+        ? sortedBars.slice(0, limit)
+        : sortedBars.slice(-limit);
 
       if (bars.length < 15) {
         res.status(404).json({ error: `Insufficient ${timeframe} candles returned for ${resolvedSymbol}.` });
@@ -333,8 +426,12 @@ async function createApp() {
         bars,
       };
 
-      const ttlMs = INTRADAY_TIMEFRAMES.has(timeframe) ? 6000 : 45000;
-      setBoundedCache(ccxtOhlcvCache, cacheKey, ttlMs, payload, 60);
+      const ttlMs = bars.length > 1000
+        ? 15_000
+        : INTRADAY_TIMEFRAMES.has(timeframe)
+          ? 6000
+          : 45000;
+      setBoundedCache(ccxtOhlcvCache, cacheKey, ttlMs, payload, 36);
       res.json(payload);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Exchange OHLCV fetch failed.';

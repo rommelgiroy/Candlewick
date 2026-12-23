@@ -2,31 +2,77 @@ import { BUILT_IN_STRATEGIES } from '../data/strategies';
 import type { SavedStrategy, TradeRecord } from '../types/trading';
 
 const STRATEGIES_KEY = 'pinebench.strategies.v2';
+const DELETED_BUILTINS_KEY = 'pinebench.deletedBuiltIns.v1';
 const THEME_KEY = 'pinebench.theme.v1';
 const ACTIVE_STRATEGY_KEY = 'pinebench.activeStrategyId.v2';
 
+export function loadDeletedBuiltInIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DELETED_BUILTINS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((id): id is string => typeof id === 'string'));
+  } catch {
+    return new Set();
+  }
+}
+
+export function markBuiltInStrategyDeleted(id: string): void {
+  try {
+    const deleted = loadDeletedBuiltInIds();
+    deleted.add(id);
+    localStorage.setItem(DELETED_BUILTINS_KEY, JSON.stringify(Array.from(deleted)));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function clearDeletedBuiltInStrategies(): void {
+  try {
+    localStorage.removeItem(DELETED_BUILTINS_KEY);
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+function isIndicatorScriptCode(code: string): boolean {
+  return /(?:^|\n)\s*indicator\s*\(/.test(code) && !/(?:^|\n)\s*strategy\s*\(/.test(code);
+}
+
 export function loadSavedStrategies(): SavedStrategy[] {
+  const deletedBuiltIns = loadDeletedBuiltInIds();
+  const availableBuiltIns = BUILT_IN_STRATEGIES.filter((b) => !deletedBuiltIns.has(b.id));
+
   try {
     const raw = localStorage.getItem(STRATEGIES_KEY);
-    if (!raw) return BUILT_IN_STRATEGIES;
+    if (!raw) return availableBuiltIns.length > 0 ? availableBuiltIns : BUILT_IN_STRATEGIES;
     const parsed = JSON.parse(raw) as SavedStrategy[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return BUILT_IN_STRATEGIES;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return availableBuiltIns.length > 0 ? availableBuiltIns : BUILT_IN_STRATEGIES;
+    }
 
-    // Always merge any new built-in IDs if missing
+    // Merge any new built-in IDs if missing and not explicitly deleted by user
     const byId = new Map<string, SavedStrategy>();
     for (const s of parsed) {
-      if (s && typeof s.id === 'string' && typeof s.code === 'string') {
+      if (!s || typeof s.id !== 'string' || typeof s.code !== 'string') continue;
+      if (s.id === 'builtin-smc-strategy-v6') continue;
+      if (s.builtIn && /smart\s*money/i.test(s.name ?? '')) continue;
+      if (!s.builtIn && s.category !== 'Indicator' && isIndicatorScriptCode(s.code)) {
+        byId.set(s.id, { ...s, category: 'Indicator' });
+      } else {
         byId.set(s.id, s);
       }
     }
-    for (const b of BUILT_IN_STRATEGIES) {
+    for (const b of availableBuiltIns) {
       if (!byId.has(b.id)) {
         byId.set(b.id, b);
       }
     }
-    return Array.from(byId.values());
+    const result = Array.from(byId.values());
+    return result.length > 0 ? result : BUILT_IN_STRATEGIES;
   } catch {
-    return BUILT_IN_STRATEGIES;
+    return availableBuiltIns.length > 0 ? availableBuiltIns : BUILT_IN_STRATEGIES;
   }
 }
 

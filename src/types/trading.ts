@@ -103,6 +103,108 @@ export interface PlotSeries {
   paneTitle?: string;
 }
 
+export interface PineFillDef {
+  id: string;
+  plot1Id?: string;
+  plot2Id?: string;
+  hline1Id?: string;
+  hline2Id?: string;
+  color?: string;
+  barColors?: Array<string | null>;
+  topValues?: Array<number | null>;
+  bottomValues?: Array<number | null>;
+  topColors?: Array<string | null>;
+  bottomColors?: Array<string | null>;
+  overlay: boolean;
+  paneId?: string;
+}
+
+export interface PinePolylinePoint {
+  index: number;
+  price: number;
+}
+
+export interface PinePolylineDef {
+  id: string;
+  points: PinePolylinePoint[];
+  lineColor: string;
+  fillColor?: string;
+  lineWidth: number;
+  lineStyle: 'solid' | 'dashed' | 'dotted';
+  closed: boolean;
+  overlay: boolean;
+}
+
+export interface PineLineDef {
+  id: string;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  width: number;
+  style: 'solid' | 'dashed' | 'dotted';
+  extend: 'none' | 'left' | 'right' | 'both';
+  overlay: boolean;
+}
+
+export interface PineBoxDef {
+  id: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  borderColor: string;
+  borderWidth: number;
+  borderStyle: 'solid' | 'dashed' | 'dotted';
+  bgColor: string;
+  extend: 'none' | 'left' | 'right' | 'both';
+  text?: string;
+  textColor?: string;
+  textSize?: 'tiny' | 'small' | 'normal' | 'large' | 'huge';
+  textHAlign?: 'left' | 'center' | 'right';
+  textVAlign?: 'top' | 'center' | 'bottom';
+  overlay: boolean;
+}
+
+export interface PineLabelDef {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  textColor: string;
+  style:
+    | 'labelup'
+    | 'labeldown'
+    | 'labelleft'
+    | 'labelright'
+    | 'labelcenter'
+    | 'none'
+    | 'circle'
+    | 'diamond'
+    | 'square'
+    | 'triangleup'
+    | 'triangledown'
+    | 'cross'
+    | 'xcross'
+    | 'flag'
+    | 'arrowup'
+    | 'arrowdown';
+  size: 'tiny' | 'small' | 'normal' | 'large' | 'huge';
+  yloc: 'price' | 'abovebar' | 'belowbar';
+  textAlign?: 'left' | 'center' | 'right';
+  overlay: boolean;
+}
+
+export interface PineLineFillDef {
+  id: string;
+  line1Id: string;
+  line2Id: string;
+  color: string;
+  overlay: boolean;
+}
+
 export type DrawingTool =
   | 'crosshair'
   | 'trendline'
@@ -215,7 +317,8 @@ export type QuickIndicatorType =
   | 'cci'
   | 'obv'
   | 'mfi'
-  | 'volume';
+  | 'volume'
+  | 'smc';
 
 export type IndicatorSource = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4';
 
@@ -391,6 +494,13 @@ export interface BacktestResult {
   hlines: HLineDef[];
   plotShapes: PlotShapeDef[];
   bgColors: BgColorEvent[];
+  fills?: PineFillDef[];
+  polylines?: PinePolylineDef[];
+  lines?: PineLineDef[];
+  boxes?: PineBoxDef[];
+  labels?: PineLabelDef[];
+  lineFills?: PineLineFillDef[];
+  barColors?: BgColorEvent[];
   trades: TradeRecord[];
   equityCurve: EquityPoint[];
   metrics: BacktestMetrics;
