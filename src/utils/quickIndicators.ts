@@ -544,21 +544,6 @@ export const INDICATOR_CATALOG: IndicatorMeta[] = [
       { key: 'lineWidth', label: 'Line Width', kind: 'width', section: 'style' },
     ],
   },
-  {
-    type: 'smc',
-    name: 'Smart Money Concepts',
-    shortName: 'SMC',
-    group: 'Classic',
-    category: 'Overlay',
-    description: 'Market structure (BOS / CHoCH) & swing highs/lows',
-    defaultParams: { swingLen: 10, color: '#089981', bearColor: '#f23645', lineWidth: 1.5 },
-    fields: [
-      { key: 'swingLen', label: 'Swing Length', kind: 'int', section: 'inputs', min: 3, max: 50, step: 1 },
-      { key: 'color', label: 'Bullish Color', kind: 'color', section: 'style' },
-      { key: 'bearColor', label: 'Bearish Color', kind: 'color', section: 'style' },
-      { key: 'lineWidth', label: 'Line Width', kind: 'width', section: 'style' },
-    ],
-  },
 ];
 
 const INDICATOR_META_MAP: Record<QuickIndicatorType, IndicatorMeta> = INDICATOR_CATALOG.reduce(
@@ -718,8 +703,6 @@ export function formatIndicatorLabel(inst: QuickIndicatorInstance): string {
     }
     case 'mfi':
       return `MFI ${Math.max(2, Math.round(getNum(inst, 'length', 14)))}`;
-    case 'smc':
-      return `SMC (${Math.max(3, Math.round(getNum(inst, 'swingLen', 10)))})`;
   }
 }
 
@@ -1329,99 +1312,6 @@ export function computeQuickIndicators(
         { id: `qi-${inst.id}-ob`, price: ob, title: `OB ${ob}`, color: '#787b86', linestyle: 'dashed', overlay: false, paneId },
         { id: `qi-${inst.id}-os`, price: os, title: `OS ${os}`, color: '#787b86', linestyle: 'dashed', overlay: false, paneId }
       );
-    } else if (inst.type === 'smc') {
-      const swingLen = Math.max(3, Math.round(getNum(inst, 'swingLen', 10)));
-      const highs: Array<number | null> = [];
-      const lows: Array<number | null> = [];
-      const bullBosBars: number[] = [];
-      const bearBosBars: number[] = [];
-      const bullChochBars: number[] = [];
-      const bearChochBars: number[] = [];
-      let trend: 1 | -1 | 0 = 0;
-
-      for (let i = 0; i < bars.length; i++) {
-        let maxH = -Infinity;
-        let minL = Infinity;
-        const start = Math.max(0, i - swingLen);
-        for (let j = start; j <= i; j++) {
-          if (bars[j].high > maxH) maxH = bars[j].high;
-          if (bars[j].low < minL) minL = bars[j].low;
-        }
-        highs.push(cleanVal(maxH));
-        lows.push(cleanVal(minL));
-
-        if (i > 0) {
-          const prevHigh = highs[i - 1];
-          const prevLow = lows[i - 1];
-          const prevClose = bars[i - 1].close;
-          const curClose = bars[i].close;
-
-          if (prevHigh !== null && prevClose <= prevHigh && curClose > prevHigh) {
-            if (trend === -1) {
-              bullChochBars.push(i);
-            } else {
-              bullBosBars.push(i);
-            }
-            trend = 1;
-          } else if (prevLow !== null && prevClose >= prevLow && curClose < prevLow) {
-            if (trend === 1) {
-              bearChochBars.push(i);
-            } else {
-              bearBosBars.push(i);
-            }
-            trend = -1;
-          }
-        }
-      }
-
-      plots.push(
-        { id: `qi-${inst.id}-high`, title: `${label} Swing High`, color, linewidth: lineWidth, style: 'line', overlay: true, values: highs },
-        { id: `qi-${inst.id}-low`, title: `${label} Swing Low`, color: bearColor, linewidth: lineWidth, style: 'line', overlay: true, values: lows }
-      );
-      if (bullBosBars.length > 0) {
-        plotShapes.push({
-          id: `qi-${inst.id}-bull-bos`,
-          title: 'Bullish BOS',
-          style: 'triangleup',
-          location: 'belowbar',
-          color,
-          text: 'BOS',
-          bars: bullBosBars,
-        });
-      }
-      if (bullChochBars.length > 0) {
-        plotShapes.push({
-          id: `qi-${inst.id}-bull-choch`,
-          title: 'Bullish CHoCH',
-          style: 'triangleup',
-          location: 'belowbar',
-          color,
-          text: 'CHoCH',
-          bars: bullChochBars,
-        });
-      }
-      if (bearBosBars.length > 0) {
-        plotShapes.push({
-          id: `qi-${inst.id}-bear-bos`,
-          title: 'Bearish BOS',
-          style: 'triangledown',
-          location: 'abovebar',
-          color: bearColor,
-          text: 'BOS',
-          bars: bearBosBars,
-        });
-      }
-      if (bearChochBars.length > 0) {
-        plotShapes.push({
-          id: `qi-${inst.id}-bear-choch`,
-          title: 'Bearish CHoCH',
-          style: 'triangledown',
-          location: 'abovebar',
-          color: bearColor,
-          text: 'CHoCH',
-          bars: bearChochBars,
-        });
-      }
     }
   }
 

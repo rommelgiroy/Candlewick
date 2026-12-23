@@ -317,8 +317,7 @@ export type QuickIndicatorType =
   | 'cci'
   | 'obv'
   | 'mfi'
-  | 'volume'
-  | 'smc';
+  | 'volume';
 
 export type IndicatorSource = 'open' | 'high' | 'low' | 'close' | 'hl2' | 'hlc3' | 'ohlc4';
 

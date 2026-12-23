@@ -40,6 +40,7 @@ import {
   ScanSearch,
   BookOpen,
   Bot,
+  Pencil,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -586,6 +587,10 @@ export default function App() {
   const [saveNameDraft, setSaveNameDraft] = useState('');
   const [newScriptType, setNewScriptType] = useState<'indicator' | 'strategy' | null>(null);
   const [newScriptNameDraft, setNewScriptNameDraft] = useState('');
+  const [draftScriptMeta, setDraftScriptMeta] = useState<{
+    name: string;
+    type: 'indicator' | 'strategy';
+  } | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const mainRef = useRef<HTMLElement>(null);
@@ -613,6 +618,22 @@ export default function App() {
       saveActiveStrategyId(activeId);
     }
   }, [activeId]);
+
+  // Clear Pine Script Editor when closed/collapsed
+  const isEditorPanelOpen =
+    layout === 'split' ||
+    layout === 'editor' ||
+    (layout === 'dock' && !dockCollapsed);
+  const prevEditorOpenRef = useRef(isEditorPanelOpen);
+  useEffect(() => {
+    if (prevEditorOpenRef.current && !isEditorPanelOpen) {
+      setActiveId('');
+      setDraftScriptMeta(null);
+      setCode('');
+      setInputOverrides({});
+    }
+    prevEditorOpenRef.current = isEditorPanelOpen;
+  }, [isEditorPanelOpen]);
 
   useEffect(() => {
     try {
@@ -1599,6 +1620,7 @@ export default function App() {
     (id: string) => {
       const found = strategies.find((s) => s.id === id);
       if (!found) return;
+      setDraftScriptMeta(null);
       setActiveId(found.id);
       setCode(found.code);
       setAppliedCode(found.code);
@@ -1610,13 +1632,66 @@ export default function App() {
     [strategies]
   );
 
+  const handleEditScript = useCallback(
+    (id: string) => {
+      handleSelectStrategy(id);
+      setConfirmDeleteScriptId(null);
+      setShowIndicatorsMenu(false);
+      setShowWorkspace(false);
+      setShowJournal(false);
+      setShowScanner(false);
+      if (layout === 'dock') {
+        setDockTab('editor');
+        setDockCollapsed(false);
+      } else if (layout === 'chart') {
+        setLayout('dock');
+        setDockTab('editor');
+        setDockCollapsed(false);
+      }
+    },
+    [handleSelectStrategy, layout]
+  );
+
   const handleSaveCurrent = useCallback(() => {
     if (!code || code.trim().length === 0) {
       showToast('error', 'Cannot save an empty script');
       return;
     }
+    if (!activeStrategy && draftScriptMeta) {
+      const hasIndDecl = /(?:^|\n)\s*indicator\s*\(/.test(code);
+      const hasStratDecl = /(?:^|\n)\s*strategy\s*\(/.test(code);
+      const isInd = hasIndDecl && !hasStratDecl
+        ? true
+        : hasStratDecl
+          ? false
+          : draftScriptMeta.type === 'indicator';
+      const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
+      const created: SavedStrategy = {
+        id: newId,
+        name: draftScriptMeta.name,
+        description: isInd ? 'Custom Pine Script v6 indicator.' : 'Custom Pine Script v6 trading strategy.',
+        category: isInd ? 'Indicator' : 'Custom',
+        code,
+        builtIn: false,
+        updatedAt: Date.now(),
+        defaultSymbol: dataset.symbol,
+      };
+      setStrategies((prev) => [created, ...prev]);
+      setActiveId(newId);
+      setDraftScriptMeta(null);
+      setAppliedCode(code);
+      showToast('success', `Saved "${draftScriptMeta.name}"`);
+      return;
+    }
     if (!activeStrategy || activeStrategy.builtIn) {
-      setSaveNameDraft(activeStrategy ? `${activeStrategy.name} Copy` : 'Custom Strategy');
+      const isIndCode = /(?:^|\n)\s*indicator\s*\(/.test(code) && !/(?:^|\n)\s*strategy\s*\(/.test(code);
+      setSaveNameDraft(
+        activeStrategy
+          ? `${activeStrategy.name} Copy`
+          : isIndCode
+            ? 'Custom Indicator'
+            : 'Custom Strategy'
+      );
       setShowSaveDialog(true);
       return;
     }
@@ -1625,7 +1700,7 @@ export default function App() {
     );
     setAppliedCode(code);
     showToast('success', `Saved "${activeStrategy.name}"`);
-  }, [activeStrategy, code, showToast]);
+  }, [activeStrategy, draftScriptMeta, code, dataset.symbol, showToast]);
 
   const handleConfirmSaveAs = () => {
     const cleanName = saveNameDraft.trim();
@@ -1644,10 +1719,11 @@ export default function App() {
     };
     setStrategies((prev) => [created, ...prev]);
     setActiveId(newId);
+    setDraftScriptMeta(null);
     setAppliedCode(code);
     setShowSaveDialog(false);
     setSaveNameDraft('');
-    showToast('success', `Created "${cleanName}"`);
+    showToast('success', `Saved "${cleanName}"`);
   };
 
   const handleNewStrategy = useCallback(() => {
@@ -1669,23 +1745,12 @@ export default function App() {
     const cleanName = newScriptNameDraft.trim();
     if (!cleanName || !newScriptType) return;
     const isInd = newScriptType === 'indicator';
-    const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
-    const created: SavedStrategy = {
-      id: newId,
-      name: cleanName,
-      description: isInd ? 'Custom Pine Script indicator.' : 'Custom Pine Script strategy.',
-      category: isInd ? 'Indicator' : 'Custom',
-      code: '',
-      builtIn: false,
-      updatedAt: Date.now(),
-      defaultSymbol: dataset.symbol,
-    };
-    setStrategies((prev) => [created, ...prev]);
-    setActiveId(newId);
+    setActiveId('');
+    setDraftScriptMeta({ name: cleanName, type: isInd ? 'indicator' : 'strategy' });
     setCode('');
     setAppliedCode('');
     setInputOverrides({});
-    setStrategyOnChart(true);
+    setStrategyOnChart(false);
     setStrategyVisible(true);
     setShowWorkspace(false);
     if (layout === 'dock') {
@@ -1694,30 +1759,20 @@ export default function App() {
     }
     setNewScriptType(null);
     setNewScriptNameDraft('');
-    showToast('info', `Opened empty ${isInd ? 'Indicator' : 'Strategy'}: "${cleanName}"`);
-  }, [newScriptNameDraft, newScriptType, dataset.symbol, layout, showToast]);
+    showToast('info', `Opened draft ${isInd ? 'Indicator' : 'Strategy'}: "${cleanName}" — click Save when ready`);
+  }, [newScriptNameDraft, newScriptType, layout, showToast]);
 
   const handleImportPine = useCallback(
     (importedCode: string, name: string) => {
       const isInd = /(?:^|\n)\s*indicator\s*\(/.test(importedCode) && !/(?:^|\n)\s*strategy\s*\(/.test(importedCode);
-      const newId = `${isInd ? 'ind' : 'custom'}-${Date.now()}`;
-      const created: SavedStrategy = {
-        id: newId,
-        name,
-        description: isInd ? 'Imported Pine Script indicator.' : 'Imported from local .pine file.',
-        category: isInd ? 'Indicator' : 'Custom',
-        code: importedCode,
-        builtIn: false,
-        updatedAt: Date.now(),
-      };
-      setStrategies((prev) => [created, ...prev]);
-      setActiveId(newId);
+      setActiveId('');
+      setDraftScriptMeta({ name, type: isInd ? 'indicator' : 'strategy' });
       setCode(importedCode);
       setAppliedCode(importedCode);
       setInputOverrides({});
       setStrategyOnChart(true);
       setStrategyVisible(true);
-      showToast('success', `Imported "${name}"`);
+      showToast('info', `Loaded "${name}" — click Save to add to ${isInd ? 'Indicators' : 'Strategies'}`);
     },
     [showToast]
   );
@@ -3174,14 +3229,18 @@ export default function App() {
       onNewIndicator={handleNewIndicator}
       onExport={() =>
         downloadTextFile(
-          `${(activeStrategy?.name ?? 'pine_script').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pine`,
+          `${(activeStrategy?.name ?? draftScriptMeta?.name ?? 'pine_script').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pine`,
           code
         )
       }
       onImport={handleImportPine}
-      strategyName={activeStrategy?.name ?? 'Untitled Script'}
+      strategyName={activeStrategy?.name ?? draftScriptMeta?.name ?? 'Untitled Script'}
       isDirty={isDirty}
-      isIndicator={backtestResult.config.isIndicator}
+      isIndicator={
+        draftScriptMeta
+          ? draftScriptMeta.type === 'indicator'
+          : backtestResult.config.isIndicator
+      }
       isBuiltIn={activeStrategy?.builtIn ?? false}
       onDelete={activeStrategy && strategies.length > 1 ? () => handleDeleteStrategy(activeStrategy.id) : undefined}
       inputs={backtestResult.inputs}
@@ -3866,18 +3925,32 @@ export default function App() {
                                       </button>
                                     </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setConfirmDeleteScriptId(`ind:${s.id}`);
-                                      }}
-                                      title={`Delete ${s.name}`}
-                                      aria-label={`Delete ${s.name}`}
-                                      className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
+                                    <div className="inline-flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleEditScript(s.id);
+                                        }}
+                                        title={`Edit ${s.name} in Pine Editor`}
+                                        aria-label={`Edit ${s.name}`}
+                                        className="p-1 text-[#71717a] hover:text-[#0fa981] shrink-0 cursor-pointer"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setConfirmDeleteScriptId(`ind:${s.id}`);
+                                        }}
+                                        title={`Delete ${s.name}`}
+                                        aria-label={`Delete ${s.name}`}
+                                        className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
                               );
@@ -3933,75 +4006,6 @@ export default function App() {
 
                     {/* Scrollable strategies list */}
                     <div className="overflow-y-auto flex-1 py-1">
-                      {/* Active Strategy Card */}
-                      {activeStrategy ? (
-                      <div className="px-3 py-2 mb-2 bg-[#f4f4f6]/70 dark:bg-[#202024]/70 border-b border-[#e4e4e7] dark:border-[#262629]">
-                        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#71717a] mb-1.5">
-                          <span>Active on Chart</span>
-                          <span className="flex items-center gap-1">
-                            <span className={`w-1.5 h-1.5 rounded-full ${strategyOnChart ? 'bg-[#2962ff]' : 'bg-[#71717a]'}`} />
-                            <span className={`font-medium lowercase ${strategyOnChart ? 'text-[#2962ff]' : 'text-[#71717a]'}`}>
-                              {strategyOnChart ? 'applied' : 'loaded'}
-                            </span>
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <div className="font-semibold text-xs text-[#111113] dark:text-white truncate">
-                              {activeStrategy.name}
-                            </div>
-                            <div className="text-[10px] text-[#71717a] truncate mt-0.5">
-                              {activeStrategy.category} · {activeStrategy.builtIn ? 'Built-in template' : 'Custom strategy'}
-                            </div>
-                          </div>
-                          <div className="inline-flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setStrategyVisible((v) => !v)}
-                              title={strategyVisible ? 'Hide strategy overlays' : 'Show strategy overlays'}
-                              className="p-1.5 rounded-md hover:bg-white dark:hover:bg-[#28282c] text-[#71717a] hover:text-[#111113] dark:hover:text-white cursor-pointer"
-                            >
-                              {strategyVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                            </button>
-                            {strategies.length > 1 && (
-                              confirmDeleteScriptId === `active:${activeStrategy.id}` ? (
-                                <div className="inline-flex items-center gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteStrategy(activeStrategy.id)}
-                                    className="px-1.5 py-0.5 text-[10px] font-semibold text-white bg-[#e53945] rounded cursor-pointer"
-                                  >
-                                    Del
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteScriptId(null)}
-                                    className="text-[10px] text-[#71717a] cursor-pointer"
-                                  >
-                                    No
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmDeleteScriptId(`active:${activeStrategy.id}`)}
-                                  title={`Delete "${activeStrategy.name}"`}
-                                  aria-label={`Delete "${activeStrategy.name}"`}
-                                  className="p-1.5 rounded-md hover:bg-[#e53945]/10 text-[#71717a] hover:text-[#e53945] cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      ) : (
-                        <div className="px-3 py-2 mb-2 bg-[#f4f4f6]/50 dark:bg-[#202024]/50 border-b border-[#e4e4e7] dark:border-[#262629] text-[11px] text-[#71717a]">
-                          No strategy loaded in editor. Select one below or write your own Pine Script.
-                        </div>
-                      )}
-
                       {/* Built-in Strategies */}
                       {(() => {
                         const q = strategySearch.trim().toLowerCase();
@@ -4189,18 +4193,32 @@ export default function App() {
                                         </button>
                                       </div>
                                     ) : (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setConfirmDeleteScriptId(`strat:${s.id}`);
-                                        }}
-                                        title={`Delete ${s.name}`}
-                                        aria-label={`Delete ${s.name}`}
-                                        className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
+                                      <div className="inline-flex items-center gap-1 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleEditScript(s.id);
+                                          }}
+                                          title={`Edit ${s.name} in Pine Editor`}
+                                          aria-label={`Edit ${s.name}`}
+                                          className="p-1 text-[#71717a] hover:text-[#2962ff] shrink-0 cursor-pointer"
+                                        >
+                                          <Pencil className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setConfirmDeleteScriptId(`strat:${s.id}`);
+                                          }}
+                                          title={`Delete ${s.name}`}
+                                          aria-label={`Delete ${s.name}`}
+                                          className="p-1 text-[#71717a] hover:text-[#e53945] shrink-0 cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
                                     )}
                                   </div>
                                 );
@@ -5265,15 +5283,17 @@ export default function App() {
         />
       )}
 
-      {/* Save-As Modal for built-in presets */}
+      {/* Save-As Modal for new scripts & built-in presets */}
       {showSaveDialog && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-xl border border-[#e4e4e7] dark:border-[#2c2c30] bg-white dark:bg-[#18181a] p-5 shadow-2xl">
             <h2 className="text-sm font-semibold text-[#111113] dark:text-white">
-              {backtestResult.config.isIndicator ? 'Save as New Indicator' : 'Save as New Script'}
+              {backtestResult.config.isIndicator ? 'Save Indicator' : 'Save Strategy'}
             </h2>
             <p className="text-xs text-[#71717a] mt-1">
-              Built-in templates remain unchanged. Name your custom copy to save it to your library.
+              {activeStrategy?.builtIn
+                ? 'Built-in templates remain unchanged. Name your custom copy to save it to your library.'
+                : 'Name your Pine Script to save it to your library.'}
             </p>
             <input
               type="text"
@@ -5300,7 +5320,7 @@ export default function App() {
                 onClick={handleConfirmSaveAs}
                 className="px-3.5 py-1.5 text-xs font-medium text-white bg-[#2962ff] hover:bg-[#1e53e5] rounded-md cursor-pointer"
               >
-                Save Copy
+                {activeStrategy?.builtIn ? 'Save Copy' : 'Save'}
               </button>
             </div>
           </div>
