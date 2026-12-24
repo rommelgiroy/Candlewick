@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, RotateCcw, Trash2, X, ChevronDown, Bookmark } from 'lucide-react';
 import type { ChartDrawing, FibLevelDef } from '../types/trading';
 import {
@@ -8,6 +8,8 @@ import {
   getStopPrice,
 } from './chartDrawings';
 import {
+  applyDrawingSettings,
+  captureDrawingTemplateSettings,
   getDrawingTemplates,
   saveDrawingTemplate,
   deleteDrawingTemplate,
@@ -70,14 +72,38 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   const [showSaveAsModal, setShowSaveAsModal] = useState(false);
   const [templateNameInput, setTemplateNameInput] = useState('');
   const [templates, setTemplates] = useState(() => getDrawingTemplates(drawing.type));
+  const templateMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setTemplates(getDrawingTemplates(drawing.type));
+    setShowTemplateMenu(false);
+  }, [drawing.type]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      if (showSaveAsModal) {
+        setShowSaveAsModal(false);
+      } else if (showTemplateMenu) {
+        setShowTemplateMenu(false);
+      } else {
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [onClose]);
+  }, [onClose, showSaveAsModal, showTemplateMenu]);
+
+  useEffect(() => {
+    if (!showTemplateMenu) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (templateMenuRef.current && !templateMenuRef.current.contains(e.target as Node)) {
+        setShowTemplateMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', handleMouseDown);
+    return () => window.removeEventListener('mousedown', handleMouseDown);
+  }, [showTemplateMenu]);
 
   const title = DRAWING_TITLES[drawing.type] ?? 'Drawing';
   const isFib = drawing.type === 'fib' || drawing.type === 'fibext';
@@ -193,111 +219,206 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
         <div className="px-4 py-3.5 max-h-[60vh] overflow-y-auto space-y-4">
           {activeTab === 'style' && (
             <div className="space-y-4">
-              {/* Base Color & Line Width */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
-                    Base Color
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {DRAWING_COLORS.map((col) => (
-                      <button
-                        key={col}
-                        type="button"
-                        onClick={() => onUpdate({ ...drawing, color: col })}
-                        title={col}
-                        className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
-                          drawing.color === col
-                            ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
-                            : 'hover:scale-110'
-                        }`}
-                        style={{ backgroundColor: col }}
-                      />
-                    ))}
-                    <input
-                      type="color"
-                      value={drawing.color}
-                      onChange={(e) => onUpdate({ ...drawing, color: e.target.value })}
-                      aria-label="Custom color"
-                      className="w-5 h-5 p-0 border-0 rounded bg-transparent cursor-pointer"
-                    />
-                  </div>
-                </div>
-
-                {/* Line width and style */}
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-[#7a7a82]">Line Width & Style</span>
-                  <div className="flex items-center gap-2">
-                    <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#323236]">
-                      {[1, 2, 3, 4].map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => onUpdate({ ...drawing, lineWidth: w })}
-                          className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer ${
-                            (drawing.lineWidth ?? 2) === w
-                              ? 'bg-[#2962ff] text-white'
-                              : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
-                          }`}
-                        >
-                          {w}px
-                        </button>
-                      ))}
-                    </div>
-                    <select
-                      value={drawing.lineStyle ?? 'solid'}
-                      onChange={(e) =>
-                        onUpdate({
-                          ...drawing,
-                          lineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
-                        })
-                      }
-                      className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
-                    >
-                      <option value="solid">Solid (—)</option>
-                      <option value="dashed">Dashed (- -)</option>
-                      <option value="dotted">Dotted (···)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Fibonacci Levels Configuration Table */}
-              {isFib && (
-                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-3">
+              {/* Base Color & Line Width (non-Fib tools) */}
+              {!isFib && (
+                <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-semibold text-[#121212] dark:text-white">
-                        Fibonacci Levels
-                      </div>
-                      <div className="text-[10px] text-[#7a7a82]">
-                        Toggle levels, edit ratios, and customize individual colors
-                      </div>
+                    <span className="text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
+                      Base Color
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {DRAWING_COLORS.map((col) => (
+                        <button
+                          key={col}
+                          type="button"
+                          onClick={() => onUpdate({ ...drawing, color: col })}
+                          title={col}
+                          className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
+                            drawing.color === col
+                              ? 'ring-2 ring-offset-1 ring-[#2962ff] dark:ring-offset-[#18181a] scale-110'
+                              : 'hover:scale-110'
+                          }`}
+                          style={{ backgroundColor: col }}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        value={drawing.color}
+                        onChange={(e) => onUpdate({ ...drawing, color: e.target.value })}
+                        aria-label="Custom color"
+                        className="w-5 h-5 p-0 border-0 rounded bg-transparent cursor-pointer"
+                      />
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleAddFibLevel}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#2962ff]/10 rounded cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Add Level</span>
-                    </button>
                   </div>
 
-                  <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                    {fibLevels.map((lvl, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center justify-between gap-2 p-1 rounded bg-[#f4f4f6] dark:bg-[#121212]/60 border border-[#e4e4e7]/60 dark:border-[#262629]/60 text-xs"
+                  {/* Line width and style */}
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs text-[#7a7a82]">Line Width & Style</span>
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-[#f4f4f6] dark:bg-[#121212] border border-[#e4e4e7] dark:border-[#323236]">
+                        {[1, 2, 3, 4].map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => onUpdate({ ...drawing, lineWidth: w })}
+                            className={`px-2 py-0.5 text-[11px] font-mono rounded cursor-pointer ${
+                              (drawing.lineWidth ?? 2) === w
+                                ? 'bg-[#2962ff] text-white'
+                                : 'text-[#7a7a82] hover:text-[#121212] dark:hover:text-white'
+                            }`}
+                          >
+                            {w}px
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        value={drawing.lineStyle ?? 'solid'}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            lineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
+                          })
+                        }
+                        className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] focus:outline-none focus:border-[#2962ff] cursor-pointer"
                       >
-                        <label className="flex items-center gap-2 cursor-pointer min-w-0">
+                        <option value="solid">Solid (—)</option>
+                        <option value="dashed">Dashed (- -)</option>
+                        <option value="dotted">Dotted (···)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TradingView-style Fib Retracement / Extension Settings */}
+              {isFib && (
+                <div className="space-y-3 text-xs">
+                  {/* Trend line row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7]">
+                      <input
+                        type="checkbox"
+                        checked={drawing.showTrendLine !== false}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, showTrendLine: e.target.checked })
+                        }
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                      />
+                      <span>Trend line</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="color"
+                        value={drawing.trendLineColor ?? '#787b86'}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, trendLineColor: e.target.value })
+                        }
+                        title="Trend line color"
+                        className="w-6 h-6 p-0 border border-[#e4e4e7] dark:border-[#323236] rounded bg-transparent cursor-pointer"
+                      />
+                      <select
+                        value={drawing.trendLineWidth ?? 1}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, trendLineWidth: parseInt(e.target.value) || 1 })
+                        }
+                        className="px-1.5 py-1 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value={1}>1px</option>
+                        <option value={2}>2px</option>
+                        <option value={3}>3px</option>
+                        <option value={4}>4px</option>
+                      </select>
+                      <select
+                        value={drawing.trendLineStyle ?? 'dashed'}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            trendLineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
+                          })
+                        }
+                        className="px-1.5 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Levels line row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#121212] dark:text-[#e4e4e7]">Levels line</span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={drawing.lineWidth ?? 1}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, lineWidth: parseInt(e.target.value) || 1 })
+                        }
+                        className="px-1.5 py-1 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value={1}>1px</option>
+                        <option value={2}>2px</option>
+                        <option value={3}>3px</option>
+                        <option value={4}>4px</option>
+                      </select>
+                      <select
+                        value={drawing.lineStyle ?? 'solid'}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            lineStyle: e.target.value as 'solid' | 'dashed' | 'dotted',
+                          })
+                        }
+                        className="px-1.5 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Extend lines row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#121212] dark:text-[#e4e4e7]">Extend lines</span>
+                    <div className="flex items-center gap-4">
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={drawing.extendLeft ?? false}
+                          onChange={(e) =>
+                            onUpdate({ ...drawing, extendLeft: e.target.checked })
+                          }
+                          className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                        />
+                        <span>Extend left</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={drawing.extendRight ?? false}
+                          onChange={(e) =>
+                            onUpdate({ ...drawing, extendRight: e.target.checked })
+                          }
+                          className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                        />
+                        <span>Extend right</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* 2-Column TradingView Levels Grid */}
+                  <div className="pt-2.5 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 max-h-48 overflow-y-auto pr-1">
+                      {fibLevels.map((lvl, idx) => (
+                        <div key={idx} className="flex items-center gap-1.5">
                           <input
                             type="checkbox"
                             checked={lvl.enabled}
                             onChange={(e) =>
                               handleFibLevelChange(idx, { enabled: e.target.checked })
                             }
-                            className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                            className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer shrink-0"
                           />
                           <input
                             type="number"
@@ -309,101 +430,191 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                                 handleFibLevelChange(idx, { level: parsed });
                               }
                             }}
-                            className="w-16 px-1.5 py-0.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-white dark:bg-[#18181a] text-[#121212] dark:text-white"
+                            className="w-16 flex-1 min-w-0 px-1.5 py-0.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
                           />
-                        </label>
-
-                        <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={lvl.color ?? drawing.color}
+                            value={drawing.useOneColor ? drawing.color : (lvl.color ?? drawing.color)}
+                            disabled={Boolean(drawing.useOneColor)}
                             onChange={(e) =>
                               handleFibLevelChange(idx, { color: e.target.value })
                             }
-                            title="Level Color"
-                            className="w-5 h-5 p-0 border-0 rounded bg-transparent cursor-pointer"
+                            title="Level color"
+                            className="w-6 h-6 p-0 border border-[#e4e4e7] dark:border-[#323236] rounded bg-transparent cursor-pointer disabled:opacity-40 shrink-0"
                           />
                           {fibLevels.length > 2 && (
                             <button
                               type="button"
                               onClick={() => handleRemoveFibLevel(idx)}
-                              title="Delete Level"
-                              className="p-1 rounded text-[#7a7a82] hover:text-[#e53945] hover:bg-[#e53945]/10 cursor-pointer"
+                              title="Delete level"
+                              className="p-0.5 rounded text-[#7a7a82] hover:text-[#e53945] cursor-pointer shrink-0"
                             >
                               <X className="w-3 h-3" />
                             </button>
                           )}
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddFibLevel}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-[#2962ff] dark:text-[#5b8cff] hover:bg-[#2962ff]/10 rounded cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add level</span>
+                    </button>
                   </div>
 
-                  {/* Fib Display Toggles */}
-                  <div className="pt-2 grid grid-cols-2 gap-2 text-xs">
-                    <label className="flex items-center gap-2 cursor-pointer">
+                  {/* Use one color */}
+                  <div className="pt-2.5 border-t border-[#e4e4e7] dark:border-[#262629] flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7]">
                       <input
                         type="checkbox"
-                        checked={drawing.reverse ?? false}
-                        onChange={(e) => onUpdate({ ...drawing, reverse: e.target.checked })}
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                        checked={Boolean(drawing.useOneColor)}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, useOneColor: e.target.checked })
+                        }
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
                       />
-                      <span>Reverse Levels</span>
+                      <span>Use one color</span>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="color"
+                      value={drawing.color}
+                      onChange={(e) => onUpdate({ ...drawing, color: e.target.value })}
+                      title="Single level color"
+                      className="w-6 h-6 p-0 border border-[#e4e4e7] dark:border-[#323236] rounded bg-transparent cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Background checkbox + inline opacity slider */}
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7] shrink-0">
                       <input
                         type="checkbox"
                         checked={drawing.backgroundFill !== false}
                         onChange={(e) =>
                           onUpdate({ ...drawing, backgroundFill: e.target.checked })
                         }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
                       />
-                      <span>Background Shading</span>
+                      <span>Background</span>
                     </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
+                    <div className="flex items-center gap-2 flex-1 max-w-[200px]">
                       <input
-                        type="checkbox"
-                        checked={drawing.extendRight ?? false}
+                        type="range"
+                        min="0"
+                        max="100"
+                        disabled={drawing.backgroundFill === false}
+                        value={Math.round((drawing.fillOpacity ?? 0.08) * 100)}
                         onChange={(e) =>
-                          onUpdate({ ...drawing, extendRight: e.target.checked })
+                          onUpdate({
+                            ...drawing,
+                            fillOpacity: Math.max(0, Math.min(1, parseInt(e.target.value) / 100)),
+                          })
                         }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                        className="flex-1 accent-[#2962ff] cursor-pointer disabled:opacity-40"
                       />
-                      <span>Extend Lines Right</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={drawing.extendLeft ?? false}
-                        onChange={(e) =>
-                          onUpdate({ ...drawing, extendLeft: e.target.checked })
-                        }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
-                      />
-                      <span>Extend Lines Left</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={drawing.showPrices !== false}
-                        onChange={(e) =>
-                          onUpdate({ ...drawing, showPrices: e.target.checked })
-                        }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
-                      />
-                      <span>Show Prices</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
+                      <span className="w-8 text-right font-mono text-[11px] text-[#7a7a82]">
+                        {Math.round((drawing.fillOpacity ?? 0.08) * 100)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Reverse */}
+                  <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7]">
+                    <input
+                      type="checkbox"
+                      checked={drawing.reverse ?? false}
+                      onChange={(e) => onUpdate({ ...drawing, reverse: e.target.checked })}
+                      className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                    />
+                    <span>Reverse</span>
+                  </label>
+
+                  {/* Prices */}
+                  <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7]">
+                    <input
+                      type="checkbox"
+                      checked={drawing.showPrices !== false}
+                      onChange={(e) => onUpdate({ ...drawing, showPrices: e.target.checked })}
+                      className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
+                    />
+                    <span>Prices</span>
+                  </label>
+
+                  {/* Levels + Values / Percent dropdown */}
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer text-[#121212] dark:text-[#e4e4e7]">
                       <input
                         type="checkbox"
                         checked={drawing.showLevels !== false}
-                        onChange={(e) =>
-                          onUpdate({ ...drawing, showLevels: e.target.checked })
-                        }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                        onChange={(e) => onUpdate({ ...drawing, showLevels: e.target.checked })}
+                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0 cursor-pointer"
                       />
-                      <span>Show Level Values</span>
+                      <span>Levels</span>
                     </label>
+                    <select
+                      value={drawing.levelsFormat ?? 'values'}
+                      onChange={(e) =>
+                        onUpdate({
+                          ...drawing,
+                          levelsFormat: e.target.value as 'values' | 'percent',
+                        })
+                      }
+                      className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                    >
+                      <option value="values">Values</option>
+                      <option value="percent">Percent</option>
+                    </select>
+                  </div>
+
+                  {/* Labels alignment & font size */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#121212] dark:text-[#e4e4e7]">Labels</span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={drawing.labelsAlignH ?? 'left'}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            labelsAlignH: e.target.value as 'left' | 'center' | 'right',
+                          })
+                        }
+                        className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value="left">Left</option>
+                        <option value="center">Center</option>
+                        <option value="right">Right</option>
+                      </select>
+                      <select
+                        value={drawing.labelsAlignV ?? 'top'}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            labelsAlignV: e.target.value as 'top' | 'middle' | 'bottom',
+                          })
+                        }
+                        className="px-2 py-1 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        <option value="top">Top</option>
+                        <option value="middle">Middle</option>
+                        <option value="bottom">Bottom</option>
+                      </select>
+                      <select
+                        value={drawing.fontSize ?? 10}
+                        onChange={(e) =>
+                          onUpdate({ ...drawing, fontSize: parseInt(e.target.value) || 10 })
+                        }
+                        className="px-1.5 py-1 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-[#e4e4e7] cursor-pointer"
+                      >
+                        {[10, 11, 12, 14, 16].map((sz) => (
+                          <option key={sz} value={sz}>
+                            {sz}px
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
               )}
@@ -551,7 +762,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
               )}
 
-              {/* Fill Opacity for shapes & shaded tools */}
+              {/* Fill Opacity for shapes & shaded tools (Fib has inline Background opacity above) */}
               {(drawing.type === 'rect' ||
                 drawing.type === 'ellipse' ||
                 drawing.type === 'triangle' ||
@@ -562,9 +773,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 drawing.type === 'pricerange' ||
                 drawing.type === 'daterange' ||
                 drawing.type === 'datepricerange' ||
-                drawing.type === 'highlighter' ||
-                drawing.type === 'fib' ||
-                drawing.type === 'fibext') && (
+                drawing.type === 'highlighter') && (
                 <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[#7a7a82]">Fill Opacity</span>
@@ -866,10 +1075,18 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
         {/* Footer */}
         <div className="relative flex items-center justify-between px-4 py-3 border-t border-[#e4e4e7] dark:border-[#262629] bg-[#f4f4f6] dark:bg-[#141416]">
           <div className="flex items-center gap-1.5">
-            <div className="relative">
+            <div className="relative" ref={templateMenuRef}>
               <button
                 type="button"
-                onClick={() => setShowTemplateMenu((v) => !v)}
+                onClick={() => {
+                  setShowTemplateMenu((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setTemplates(getDrawingTemplates(drawing.type));
+                    }
+                    return next;
+                  });
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#e4e4e7] dark:bg-[#262629] text-[#121212] dark:text-white rounded hover:bg-[#d4d4d8] dark:hover:bg-[#323236] cursor-pointer"
               >
                 <Bookmark className="w-3.5 h-3.5 text-[#2962ff]" />
@@ -891,7 +1108,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      saveDrawingDefault(drawing.type, drawing);
+                      saveDrawingDefault(drawing.type, captureDrawingTemplateSettings(drawing));
                       setShowTemplateMenu(false);
                     }}
                     className="w-full text-left px-3 py-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] text-[#121212] dark:text-white cursor-pointer"
@@ -903,7 +1120,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     onClick={() => {
                       const def = getDrawingDefault(drawing.type);
                       if (def && Object.keys(def).length > 0) {
-                        onUpdate({ ...drawing, ...def });
+                        onUpdate(applyDrawingSettings(drawing, def));
                       }
                       setShowTemplateMenu(false);
                     }}
@@ -920,7 +1137,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                           <button
                             type="button"
                             onClick={() => {
-                              onUpdate({ ...drawing, ...t.settings });
+                              onUpdate(applyDrawingSettings(drawing, t.settings));
                               setShowTemplateMenu(false);
                             }}
                             className="text-left flex-1 text-[#121212] dark:text-white truncate cursor-pointer"
@@ -948,37 +1165,7 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (isFib) {
-                  onUpdate({
-                    ...drawing,
-                    fibLevels:
-                      drawing.type === 'fibext' ? DEFAULT_FIB_EXT_LEVELS : DEFAULT_FIB_LEVELS,
-                    reverse: false,
-                    extendRight: false,
-                    extendLeft: false,
-                    showPrices: true,
-                    showLevels: true,
-                    backgroundFill: true,
-                  });
-                } else {
-                  onUpdate({
-                    ...drawing,
-                    lineWidth: drawing.type === 'highlighter' ? 3 : 2,
-                    lineStyle: 'solid',
-                    fillOpacity: drawing.type === 'highlighter' ? 0.34 : 0.14,
-                    extendRight: false,
-                    extendLeft: false,
-                    showStats: true,
-                    ...(isPosition ? { accountSize: 10000, riskPct: 1 } : {}),
-                    ...(drawing.type === 'frvp' || drawing.type === 'avp'
-                      ? { profileRows: 24, valueAreaPct: 70, showValueArea: true }
-                      : {}),
-                    ...(drawing.type === 'avwap' ? { showVwapBands: false, showStats: true } : {}),
-                    ...(drawing.type === 'text'
-                      ? { fontSize: 12, textColor: undefined, backgroundColor: undefined }
-                      : {}),
-                  });
-                }
+                onUpdate(applyDrawingSettings(drawing, {}));
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#7a7a82] hover:text-[#121212] dark:hover:text-white hover:bg-[#e4e4e7]/60 dark:hover:bg-[#262629] rounded cursor-pointer"
             >
@@ -1020,8 +1207,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 autoFocus
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && templateNameInput.trim()) {
-                    saveDrawingTemplate(drawing.type, templateNameInput.trim(), drawing);
-                    saveDrawingDefault(drawing.type, drawing);
+                    saveDrawingTemplate(
+                      drawing.type,
+                      templateNameInput.trim(),
+                      captureDrawingTemplateSettings(drawing)
+                    );
                     setTemplates(getDrawingTemplates(drawing.type));
                     setTemplateNameInput('');
                     setShowSaveAsModal(false);
@@ -1041,8 +1231,11 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                   disabled={!templateNameInput.trim()}
                   onClick={() => {
                     if (templateNameInput.trim()) {
-                      saveDrawingTemplate(drawing.type, templateNameInput.trim(), drawing);
-                      saveDrawingDefault(drawing.type, drawing);
+                      saveDrawingTemplate(
+                        drawing.type,
+                        templateNameInput.trim(),
+                        captureDrawingTemplateSettings(drawing)
+                      );
                       setTemplates(getDrawingTemplates(drawing.type));
                       setTemplateNameInput('');
                       setShowSaveAsModal(false);

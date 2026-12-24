@@ -277,8 +277,16 @@ export interface ChartDrawing {
   fibLevels?: FibLevelDef[];
   showPrices?: boolean;
   showLevels?: boolean;
+  levelsFormat?: 'values' | 'percent';
+  labelsAlignH?: 'left' | 'center' | 'right';
+  labelsAlignV?: 'top' | 'middle' | 'bottom';
   reverse?: boolean;
   backgroundFill?: boolean;
+  useOneColor?: boolean;
+  showTrendLine?: boolean;
+  trendLineColor?: string;
+  trendLineWidth?: number;
+  trendLineStyle?: 'solid' | 'dashed' | 'dotted';
   // Position Tool Settings (Long / Short)
   accountSize?: number;
   riskPct?: number;
