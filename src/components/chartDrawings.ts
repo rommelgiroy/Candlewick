@@ -390,7 +390,7 @@ function distToLine(
   y1: number,
   x2: number,
   y2: number,
-  mode: 'segment' | 'ray' | 'both'
+  mode: 'segment' | 'ray' | 'left' | 'both'
 ): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -399,6 +399,7 @@ function distToLine(
   let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
   if (mode === 'segment') t = Math.max(0, Math.min(1, t));
   else if (mode === 'ray') t = Math.max(0, t);
+  else if (mode === 'left') t = Math.min(1, t);
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
@@ -560,7 +561,14 @@ export function hitTestDrawings(
     } else if (d.type === 'crossline') {
       if (Math.abs(py - y1) <= 7 || Math.abs(px - x1) <= 7) return { id: d.id, part: 'body' };
     } else if (d.type === 'trendline' || d.type === 'arrow') {
-      const mode = (d.extendRight && d.extendLeft) ? 'both' : d.extendRight ? 'ray' : d.extendLeft ? 'both' : 'segment';
+      const mode =
+        d.extendRight && d.extendLeft
+          ? 'both'
+          : d.extendRight
+            ? 'ray'
+            : d.extendLeft
+              ? 'left'
+              : 'segment';
       if (distToLine(px, py, x1, y1, x2, y2, mode) <= 8) return { id: d.id, part: 'body' };
     } else if (d.type === 'ray') {
       if (distToLine(px, py, x1, y1, x2, y2, 'ray') <= 8) return { id: d.id, part: 'body' };
@@ -645,11 +653,29 @@ export function hitTestDrawings(
       }
       const b3 = typeof d.bar3 === 'number' ? d.bar3 : Math.max(d.bar1, d.bar2) + 2;
       const p3 = typeof d.price3 === 'number' ? d.price3 : d.price2;
-      const spanBars = Math.max(1, Math.round(Math.abs(d.bar2 - d.bar1)));
+      const spanBars =
+        d.patternBars && d.patternBars.length > 0
+          ? Math.max(0, d.patternBars.length - 1)
+          : Math.max(1, Math.round(Math.abs(d.bar2 - d.bar1)));
       const px3 = xAt(b3);
       const px3End = xAt(b3 + spanBars);
-      const py3 = yAt(p3);
-      if (px >= Math.min(px3, px3End) - 5 && px <= Math.max(px3, px3End) + 5 && Math.abs(py - py3) <= 50) {
+      let pyMin = yAt(p3) - 24;
+      let pyMax = yAt(p3) + 24;
+      if (d.patternBars && d.patternBars.length > 0) {
+        let loP = Infinity;
+        let hiP = -Infinity;
+        for (const pb of d.patternBars) {
+          const l = p3 * (1 + pb.l);
+          const h = p3 * (1 + pb.h);
+          if (l < loP) loP = l;
+          if (h > hiP) hiP = h;
+        }
+        if (Number.isFinite(loP) && Number.isFinite(hiP)) {
+          pyMin = Math.min(yAt(loP), yAt(hiP)) - 12;
+          pyMax = Math.max(yAt(loP), yAt(hiP)) + 12;
+        }
+      }
+      if (px >= Math.min(px3, px3End) - 5 && px <= Math.max(px3, px3End) + 5 && py >= pyMin && py <= pyMax) {
         return { id: d.id, part: 'body' };
       }
     } else if (d.type === 'sector') {
@@ -700,19 +726,33 @@ export function hitTestDrawings(
       const off = getChannelOffsetPrice(d);
       const y1b = yAt(d.price1 + off);
       const y2b = yAt(d.price2 + off);
+      const mode =
+        d.extendRight && d.extendLeft
+          ? 'both'
+          : d.extendRight
+            ? 'ray'
+            : d.extendLeft
+              ? 'left'
+              : 'segment';
       if (
-        distToSegment(px, py, x1, y1, x2, y2) <= 8 ||
-        distToSegment(px, py, x1, y1b, x2, y2b) <= 8
+        distToLine(px, py, x1, y1, x2, y2, mode) <= 8 ||
+        distToLine(px, py, x1, y1b, x2, y2b, mode) <= 8
       ) {
         return { id: d.id, part: 'body' };
       }
-      const minX = Math.min(x1, x2);
-      const maxX = Math.max(x1, x2);
+      const dx = x2 - x1;
+      const minX = d.extendLeft ? padLeft : Math.min(x1, x2);
+      const maxX = d.extendRight ? rightEdge : Math.max(x1, x2);
       if (px >= minX && px <= maxX) {
-        const t = x2 === x1 ? 0 : (px - x1) / (x2 - x1);
-        const topY = Math.min(y1 + (y2 - y1) * t, y1b + (y2b - y1b) * t);
-        const botY = Math.max(y1 + (y2 - y1) * t, y1b + (y2b - y1b) * t);
-        if (py >= topY && py <= botY) return { id: d.id, part: 'body' };
+        const t = Math.abs(dx) < 0.0001 ? 0 : (px - x1) / dx;
+        const allowT =
+          (d.extendLeft || (dx >= 0 ? t >= 0 : t <= 1)) &&
+          (d.extendRight || (dx >= 0 ? t <= 1 : t >= 0));
+        if (allowT) {
+          const topY = Math.min(y1 + (y2 - y1) * t, y1b + (y2b - y1b) * t);
+          const botY = Math.max(y1 + (y2 - y1) * t, y1b + (y2b - y1b) * t);
+          if (py >= topY && py <= botY) return { id: d.id, part: 'body' };
+        }
       }
     } else if (d.type === 'pitchfork') {
       const b3 = typeof d.bar3 === 'number' ? d.bar3 : d.bar2;
@@ -730,13 +770,56 @@ export function hitTestDrawings(
       ) {
         return { id: d.id, part: 'body' };
       }
-    } else if (d.type === 'fib' || d.type === 'fibext') {
+    } else if (d.type === 'fib') {
       const minX = d.extendLeft ? padLeft : Math.min(x1, x2);
       const maxX = d.extendRight ? rightEdge : Math.max(x1, x2, minX + 70);
-      const minY = Math.min(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y1) - 40;
-      const maxY = Math.max(y1, y2, typeof d.price3 === 'number' ? yAt(d.price3) : y2) + 40;
-      if (px >= minX && px <= maxX && py >= minY - 6 && py <= maxY + 6) {
+      const rawLevels = d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : DEFAULT_FIB_LEVELS;
+      const activeLevels = rawLevels.filter((l) => l.enabled);
+      const diff = d.price2 - d.price1;
+      if (distToSegment(px, py, x1, y1, x2, y2) <= 8) return { id: d.id, part: 'body' };
+      if (px >= minX - 4 && px <= maxX + 4) {
+        let minY = Math.min(y1, y2);
+        let maxY = Math.max(y1, y2);
+        for (const lvl of activeLevels) {
+          const p = d.reverse ? d.price1 + diff * lvl.level : d.price2 - diff * lvl.level;
+          const ly = yAt(p);
+          if (Math.abs(py - ly) <= 7) return { id: d.id, part: 'body' };
+          if (ly < minY) minY = ly;
+          if (ly > maxY) maxY = ly;
+        }
+        if (d.backgroundFill !== false && py >= minY - 6 && py <= maxY + 6) {
+          return { id: d.id, part: 'body' };
+        }
+      }
+    } else if (d.type === 'fibext') {
+      const b3 = typeof d.bar3 === 'number' ? d.bar3 : d.bar2;
+      const p3 = typeof d.price3 === 'number' ? d.price3 : d.price2;
+      const x3 = xAt(b3);
+      const y3 = yAt(p3);
+      if (
+        distToSegment(px, py, x1, y1, x2, y2) <= 8 ||
+        distToSegment(px, py, x2, y2, x3, y3) <= 8
+      ) {
         return { id: d.id, part: 'body' };
+      }
+      const minX = d.extendLeft ? padLeft : Math.min(x2, x3);
+      const maxX = d.extendRight ? rightEdge : Math.max(x2, x3, minX + 110);
+      const rawLevels = d.fibLevels && d.fibLevels.length > 0 ? d.fibLevels : DEFAULT_FIB_EXT_LEVELS;
+      const activeLevels = rawLevels.filter((l) => l.enabled);
+      const impulse = d.price2 - d.price1;
+      if (px >= minX - 4 && px <= maxX + 4) {
+        let minY = Math.min(y1, y2, y3);
+        let maxY = Math.max(y1, y2, y3);
+        for (const lvl of activeLevels) {
+          const p = d.reverse ? p3 - impulse * lvl.level : p3 + impulse * lvl.level;
+          const ly = yAt(p);
+          if (Math.abs(py - ly) <= 7) return { id: d.id, part: 'body' };
+          if (ly < minY) minY = ly;
+          if (ly > maxY) maxY = ly;
+        }
+        if (d.backgroundFill !== false && py >= minY - 6 && py <= maxY + 6) {
+          return { id: d.id, part: 'body' };
+        }
       }
     } else if (d.type === 'longpos' || d.type === 'shortpos') {
       const stop = getStopPrice(d);
@@ -754,9 +837,20 @@ export function hitTestDrawings(
           return { id: d.id, part: 'body' };
         }
       }
-    } else if (d.type === 'text' || d.type === 'pricelabel') {
-      const textW = Math.max(58, (d.text?.length ?? 5) * 7.2 + 20);
-      if (px >= x1 - 4 && px <= x1 + textW && py >= y1 - 15 && py <= y1 + 15) {
+    } else if (d.type === 'text') {
+      const raw = d.text || 'Note';
+      const lines = raw.split('\n');
+      const fs = d.fontSize ?? 12;
+      const maxLen = lines.reduce((m, s) => Math.max(m, s.length), 4);
+      const textW = Math.max(58, maxLen * fs * 0.62 + 18);
+      const textH = Math.max(24, lines.length * (fs * 1.35) + 10);
+      if (px >= x1 - 4 && px <= x1 + textW && py >= y1 - textH / 2 - 3 && py <= y1 + textH / 2 + 3) {
+        return { id: d.id, part: 'body' };
+      }
+    } else if (d.type === 'pricelabel') {
+      const txtLen = Math.max(5, Math.abs(d.price1) >= 1000 ? 10 : 7);
+      const boxW = Math.max(66, txtLen * 7.2 + 28);
+      if (px >= x1 - 4 && px <= x1 + boxW && py >= y1 - 12 && py <= y1 + 12) {
         return { id: d.id, part: 'body' };
       }
     }
@@ -802,14 +896,16 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const y = Math.round(y1) + 0.5;
     if (y >= padTop - 2 && y <= priceBottom + 2) {
       const startX = d.type === 'hray' ? Math.max(padLeft, x1) : padLeft;
-      ctx.strokeStyle = d.color;
-      ctx.lineWidth = isSelected || isHovered ? Math.max(2, lineWidth) : lineWidth;
-      ctx.setLineDash(dash);
-      ctx.beginPath();
-      ctx.moveTo(startX, y);
-      ctx.lineTo(rightEdge, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (startX <= rightEdge) {
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = isSelected || isHovered ? Math.max(2, lineWidth) : lineWidth;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(rightEdge, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
 
       // Price pill on Y-axis
       ctx.fillStyle = d.color;
@@ -853,35 +949,46 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
   } else if (d.type === 'crossline') {
     const x = Math.round(x1) + 0.5;
     const y = Math.round(y1) + 0.5;
+    const drawY = y >= padTop - 2 && y <= priceBottom + 2;
+    const drawX = x >= padLeft && x <= rightEdge;
     ctx.strokeStyle = d.color;
-    ctx.lineWidth = lineWidth;
+    ctx.lineWidth = isSelected || isHovered ? Math.max(2, lineWidth) : lineWidth;
     ctx.setLineDash(dash);
     ctx.beginPath();
-    ctx.moveTo(padLeft, y);
-    ctx.lineTo(rightEdge, y);
-    ctx.moveTo(x, padTop);
-    ctx.lineTo(x, h - 26);
+    if (drawY) {
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(rightEdge, y);
+    }
+    if (drawX) {
+      ctx.moveTo(x, padTop);
+      ctx.lineTo(x, h - 26);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Y pill
-    ctx.fillStyle = d.color;
-    ctx.fillRect(rightEdge + 1, y - 9, padRight - 2, 18);
-    ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(formatPrice(d.price1), rightEdge + 6, y);
+    if (drawY) {
+      // Y pill
+      ctx.fillStyle = d.color;
+      ctx.fillRect(rightEdge + 1, y - 9, padRight - 2, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(formatPrice(d.price1), rightEdge + 6, y);
+    }
 
-    // X pill
-    const lbl = formatBarDate(d.bar1);
-    const dw = Math.max(66, ctx.measureText(lbl).width + 10);
-    const bx = Math.max(padLeft, Math.min(rightEdge - dw, x - dw / 2));
-    ctx.fillStyle = d.color;
-    ctx.fillRect(bx, h - 25, dw, 22);
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.fillText(lbl, bx + dw / 2, h - 14);
+    if (drawX) {
+      // X pill
+      const lbl = formatBarDate(d.bar1);
+      const dw = Math.max(66, ctx.measureText(lbl).width + 10);
+      const bx = Math.max(padLeft, Math.min(rightEdge - dw, x - dw / 2));
+      ctx.fillStyle = d.color;
+      ctx.fillRect(bx, h - 25, dw, 22);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(lbl, bx + dw / 2, h - 14);
+    }
   } else if (d.type === 'trendline' || d.type === 'ray' || d.type === 'extline' || d.type === 'arrow') {
     let tx1 = x1;
     let ty1 = y1;
@@ -892,14 +999,17 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const len = Math.hypot(dx, dy);
     if (len > 1) {
       const scale = Math.max(w, h) * 2.5;
-      if (d.type === 'ray' || d.extendRight) {
-        tx2 = x1 + (dx / len) * scale;
-        ty2 = y1 + (dy / len) * scale;
-      } else if (d.type === 'extline') {
-        tx1 = x1 - (dx / len) * scale;
-        ty1 = y1 - (dy / len) * scale;
-        tx2 = x1 + (dx / len) * scale;
-        ty2 = y1 + (dy / len) * scale;
+      const ux = dx / len;
+      const uy = dy / len;
+      const extL = d.type === 'extline' || Boolean(d.extendLeft);
+      const extR = d.type === 'extline' || d.type === 'ray' || Boolean(d.extendRight);
+      if (extL) {
+        tx1 = x1 - ux * scale;
+        ty1 = y1 - uy * scale;
+      }
+      if (extR) {
+        tx2 = x2 + ux * scale;
+        ty2 = y2 + uy * scale;
       }
     }
     ctx.strokeStyle = d.color;
@@ -924,7 +1034,7 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
       ctx.fill();
     }
 
-    if (isSelected || isDraft) {
+    if (d.showStats !== false && (isSelected || isDraft)) {
       const pct = d.price1 !== 0 ? ((d.price2 - d.price1) / d.price1) * 100 : 0;
       const barsDelta = Math.round(d.bar2 - d.bar1);
       const txt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${barsDelta >= 0 ? '+' : ''}${barsDelta} bars`;
@@ -1007,17 +1117,24 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const topY = d.type === 'daterange' ? padTop : Math.min(y1, y2);
     const botY = d.type === 'daterange' ? priceBottom : Math.max(y1, y2);
 
-    ctx.fillStyle = hexToRgba(col, 0.14);
+    ctx.fillStyle = hexToRgba(col, fillAlpha);
     ctx.fillRect(leftX, topY, Math.max(1, rightX - leftX), Math.max(1, botY - topY));
     ctx.strokeStyle = col;
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = Math.max(1, lineWidth * 0.75);
+    ctx.setLineDash(dash.length ? dash : [4, 3]);
     ctx.strokeRect(leftX, topY, Math.max(1, rightX - leftX), Math.max(1, botY - topY));
     ctx.setLineDash([]);
 
+    let durText = '';
+    if (d.type === 'daterange' && bars && bars.length > 0) {
+      const i1 = Math.max(0, Math.min(bars.length - 1, Math.round(d.bar1)));
+      const i2 = Math.max(0, Math.min(bars.length - 1, Math.round(d.bar2)));
+      const dt = Math.abs(bars[i2].time - bars[i1].time);
+      if (dt > 0) durText = `, ${formatDuration(dt)}`;
+    }
     const label =
       d.type === 'daterange'
-        ? `${Math.abs(barsDiff)} bars · ${formatBarDate(d.bar1)} → ${formatBarDate(d.bar2)}`
+        ? `${Math.abs(barsDiff)} bars${durText} · ${formatBarDate(d.bar1)} → ${formatBarDate(d.bar2)}`
         : `${diff >= 0 ? '+' : ''}${formatPrice(diff)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`;
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
     const lw = ctx.measureText(label).width + 14;
@@ -1042,11 +1159,13 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const rw = Math.max(1, rightX - leftX);
     const rh = Math.max(1, botY - topY);
 
-    ctx.fillStyle = hexToRgba(col, 0.14);
+    ctx.fillStyle = hexToRgba(col, fillAlpha);
     ctx.fillRect(leftX, topY, rw, rh);
     ctx.strokeStyle = col;
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = Math.max(1, lineWidth * 0.75);
+    ctx.setLineDash(dash);
     ctx.strokeRect(leftX, topY, rw, rh);
+    ctx.setLineDash([]);
 
     // Internal vertical arrow (price direction) & horizontal arrow (time direction)
     const mx = (leftX + rightX) / 2;
@@ -1498,13 +1617,33 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
   } else if (d.type === 'channel') {
     const off = getChannelOffsetPrice(d);
     const y1b = yAt(d.price1 + off);
-    const y2b = yAt(d.price2 + off);
+    const dyOff = y1b - y1;
+    let tx1 = x1;
+    let ty1 = y1;
+    let tx2 = x2;
+    let ty2 = y2;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.hypot(dx, dy);
+    if (len > 1) {
+      const scale = Math.max(w, h) * 2.5;
+      if (d.extendLeft) {
+        tx1 = x1 - (dx / len) * scale;
+        ty1 = y1 - (dy / len) * scale;
+      }
+      if (d.extendRight) {
+        tx2 = x2 + (dx / len) * scale;
+        ty2 = y2 + (dy / len) * scale;
+      }
+    }
+    const ty1b = ty1 + dyOff;
+    const ty2b = ty2 + dyOff;
     ctx.fillStyle = hexToRgba(d.color, fillAlpha * 0.85);
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.lineTo(x2, y2b);
-    ctx.lineTo(x1, y1b);
+    ctx.moveTo(tx1, ty1);
+    ctx.lineTo(tx2, ty2);
+    ctx.lineTo(tx2, ty2b);
+    ctx.lineTo(tx1, ty1b);
     ctx.closePath();
     ctx.fill();
 
@@ -1512,19 +1651,38 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.lineWidth = lineWidth;
     ctx.setLineDash(dash);
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.moveTo(x1, y1b);
-    ctx.lineTo(x2, y2b);
+    ctx.moveTo(tx1, ty1);
+    ctx.lineTo(tx2, ty2);
+    ctx.moveTo(tx1, ty1b);
+    ctx.lineTo(tx2, ty2b);
     ctx.stroke();
 
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = Math.max(1, lineWidth * 0.7);
     ctx.beginPath();
-    ctx.moveTo(x1, (y1 + y1b) / 2);
-    ctx.lineTo(x2, (y2 + y2b) / 2);
+    ctx.moveTo(tx1, (ty1 + ty1b) / 2);
+    ctx.lineTo(tx2, (ty2 + ty2b) / 2);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    if (d.showStats !== false && (isSelected || isDraft)) {
+      const pct = d.price1 !== 0 ? ((d.price2 - d.price1) / d.price1) * 100 : 0;
+      const barsDelta = Math.round(d.bar2 - d.bar1);
+      const txt = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}% · ${barsDelta >= 0 ? '+' : ''}${barsDelta} bars · W ${formatPrice(Math.abs(off))}`;
+      const mx = (x1 + x2) / 2;
+      const my = (y1 + y2) / 2 + dyOff / 2;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(txt).width + 10;
+      ctx.fillStyle = isDark ? 'rgba(30,34,45,0.92)' : 'rgba(255,255,255,0.94)';
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = 1;
+      ctx.fillRect(mx - tw / 2, my - 9, tw, 18);
+      ctx.strokeRect(mx - tw / 2, my - 9, tw, 18);
+      ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, mx, my);
+    }
   } else if (d.type === 'pitchfork') {
     const b3 = typeof d.bar3 === 'number' ? d.bar3 : d.bar2;
     const p3 = typeof d.price3 === 'number' ? d.price3 : d.price2 + Math.abs(d.price2 - d.price1) * 0.4;
@@ -1737,7 +1895,8 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     const accountSize = d.accountSize ?? 10000;
     const riskPct = d.riskPct ?? 1;
     const riskUsd = (accountSize * riskPct) / 100;
-    const qty = entry > 0 ? riskUsd / (entry * (stpPct / 100)) : 0;
+    const rawRisk = Math.abs(entry - stop);
+    const qty = entry > 0 && rawRisk > 1e-9 ? riskUsd / rawRisk : 0;
     const targetUsd = riskUsd * rr;
 
     ctx.font = 'bold 10px "JetBrains Mono", monospace';
@@ -1769,8 +1928,8 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.fillStyle = isDark ? '#d1d4dc' : '#131722';
     ctx.fillText(rrTxt, midX, yEntry);
   } else if ((d.type === 'brush' || d.type === 'highlighter') && d.points && d.points.length > 1) {
-    ctx.strokeStyle = d.type === 'highlighter' ? hexToRgba(d.color, 0.34) : d.color;
-    ctx.lineWidth = d.type === 'highlighter' ? Math.max(14, lineWidth * 5) : lineWidth;
+    ctx.strokeStyle = d.type === 'highlighter' ? hexToRgba(d.color, d.fillOpacity ?? 0.34) : d.color;
+    ctx.lineWidth = d.type === 'highlighter' ? Math.max(12, Math.min(48, lineWidth * 5)) : lineWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -1809,21 +1968,30 @@ export function renderDrawingItem(d: ChartDrawing, rc: DrawingRenderContext) {
     ctx.fill();
   } else if (d.type === 'text') {
     const label = d.text || 'Note';
-    ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-    const tw = ctx.measureText(label).width + 16;
+    const lines = label.split('\n');
+    const fs = d.fontSize ?? 12;
+    const lineH = fs * 1.35;
+    ctx.font = `600 ${fs}px "Plus Jakarta Sans", sans-serif`;
+    const maxLineW = lines.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0);
+    const tw = Math.max(36, maxLineW + 16);
+    const th = Math.max(24, lines.length * lineH + 10);
     const bx = x1;
-    const by = y1 - 12;
-    ctx.fillStyle = isDark ? 'rgba(30,34,45,0.94)' : 'rgba(255,255,255,0.96)';
+    const by = y1 - th / 2;
+    ctx.fillStyle =
+      d.backgroundColor || (isDark ? 'rgba(30,34,45,0.94)' : 'rgba(255,255,255,0.96)');
     ctx.strokeStyle = isSelected ? '#2962ff' : d.color;
-    ctx.lineWidth = isSelected ? 1.8 : 1.2;
+    ctx.lineWidth = isSelected ? 1.8 : Math.max(1, lineWidth * 0.7);
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw, 24, 5);
+    ctx.roundRect(bx, by, tw, th, 5);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = d.color === '#d1d4dc' && !isDark ? '#131722' : d.color;
+    ctx.fillStyle =
+      d.textColor || (d.color === '#d1d4dc' && !isDark ? '#131722' : d.color);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, bx + 8, by + 12);
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, bx + 8, by + 5 + lineH * (idx + 0.5));
+    });
   } else if (d.type === 'pricelabel') {
     const label = formatPrice(d.price1);
     ctx.font = 'bold 11px "JetBrains Mono", monospace';

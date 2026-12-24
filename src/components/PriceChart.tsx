@@ -7,6 +7,7 @@ import {
   Unlock,
   Trash2,
   Copy,
+  MoveLeft,
   MoveRight,
   Type,
   Eye,
@@ -560,9 +561,9 @@ function projectDrawing(
   d: ChartDrawing,
   bars: OHLCVBar[],
   tf: Timeframe,
-  paneId: string
+  _paneId: string
 ): ChartDrawing {
-  if (bars.length === 0 || d.paneId === paneId || typeof d.time1 !== 'number') return d;
+  if (bars.length === 0 || typeof d.time1 !== 'number') return d;
   const bar1 = barForTime(bars, d.time1, tf);
   const bar2 = typeof d.time2 === 'number' ? barForTime(bars, d.time2, tf) : d.bar2;
   const bar3 = typeof d.time3 === 'number' ? barForTime(bars, d.time3, tf) : d.bar3;
@@ -574,7 +575,7 @@ function projectDrawing(
 }
 
 
-export const PriceChart: React.FC<PriceChartProps> = ({
+export const PriceChart: React.FC<PriceChartProps> = React.memo(({
   symbol,
   bars,
   plots,
@@ -2054,8 +2055,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             price2: 0,
             points: dragRef.current.points,
             color: isHigh ? '#f5c451' : '#2962ff',
-            lineWidth: isHigh ? 10 : 2,
-            fillOpacity: isHigh ? 0.32 : 1,
+            lineWidth: isHigh ? 3 : 2,
+            fillOpacity: isHigh ? 0.34 : 1,
           }),
           { ...commonRc, isSelected: false, isHovered: false, isDraft: true }
         );
@@ -3504,6 +3505,10 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       const destPrice = targetPrice ?? fallbackPrice;
       const dBar = destBar - src.bar1;
       const dPrice = destPrice - src.price1;
+      const roundBarTool =
+        src.type === 'vline' || src.type === 'crossline' || src.type === 'avwap' || src.type === 'avp';
+      const nextBar1 = roundBarTool ? Math.round(src.bar1 + dBar) : src.bar1 + dBar;
+      const nextBar2 = roundBarTool ? Math.round(src.bar2 + dBar) : src.bar2 + dBar;
       const cloned: ChartDrawing = {
         ...src,
         id: `d-${Date.now()}`,
@@ -3512,12 +3517,14 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         time2: undefined,
         time3: undefined,
         pointsTime: undefined,
-        bar1: src.bar1 + dBar,
+        bar1: nextBar1,
         price1: src.price1 + dPrice,
-        bar2: src.bar2 + dBar,
+        bar2: nextBar2,
         price2: src.price2 + dPrice,
         ...(typeof src.bar3 === 'number' ? { bar3: src.bar3 + dBar } : {}),
-        ...(typeof src.price3 === 'number' ? { price3: src.price3 + dPrice } : {}),
+        ...(typeof src.price3 === 'number'
+          ? { price3: src.type === 'channel' ? src.price3 : src.price3 + dPrice }
+          : {}),
         ...(src.points
           ? {
               points: src.points.map((pt) => ({
@@ -4380,6 +4387,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             ? Math.round(pt.barFloat)
             : pt.barFloat;
         updated.price1 = pt.price;
+        if (o.type === 'path' && o.points && o.points.length >= 2) {
+          updated.points = [{ bar: pt.barFloat, price: pt.price }, ...o.points.slice(1)];
+        }
         if (o.type === 'barspattern') {
           updated.patternBars = capturePatternSnapshot(
             dataRef.current.bars,
@@ -4390,6 +4400,9 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       } else if (drag.part === 'p2') {
         updated.bar2 = pt.barFloat;
         updated.price2 = pt.price;
+        if (o.type === 'path' && o.points && o.points.length >= 2) {
+          updated.points = [...o.points.slice(0, -1), { bar: pt.barFloat, price: pt.price }];
+        }
         if (o.type === 'barspattern') {
           updated.patternBars = capturePatternSnapshot(
             dataRef.current.bars,
@@ -4560,8 +4573,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         price2: drag.points[drag.points.length - 1].price,
         points: drag.points,
         color: isHigh ? '#f5c451' : '#2962ff',
-        lineWidth: isHigh ? 10 : 2,
-        fillOpacity: isHigh ? 0.32 : 1,
+        lineWidth: isHigh ? 3 : 2,
+        fillOpacity: isHigh ? 0.34 : 1,
       });
     } else if (drag.kind === 'position-sl' || drag.kind === 'position-tp') {
       const posObj = dataRef.current.positionOverlay;
@@ -4993,20 +5006,36 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             ))}
           </div>
 
-          {/* Extend right for trendline */}
-          {selectedDrawing.type === 'trendline' && (
-            <button
-              type="button"
-              onClick={() => emitUpdateDrawing({ ...selectedDrawing, extendRight: !selectedDrawing.extendRight })}
-              title="Extend right"
-              className={`p-1 rounded cursor-pointer ${
-                selectedDrawing.extendRight
-                  ? 'bg-[#2962ff]/20 text-[#2962ff]'
-                  : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
-              }`}
-            >
-              <MoveRight className="w-3.5 h-3.5" />
-            </button>
+          {/* Extend left / right for trendline, arrow, channel */}
+          {(selectedDrawing.type === 'trendline' ||
+            selectedDrawing.type === 'arrow' ||
+            selectedDrawing.type === 'channel') && (
+            <>
+              <button
+                type="button"
+                onClick={() => emitUpdateDrawing({ ...selectedDrawing, extendLeft: !selectedDrawing.extendLeft })}
+                title="Extend left"
+                className={`p-1 rounded cursor-pointer ${
+                  selectedDrawing.extendLeft
+                    ? 'bg-[#2962ff]/20 text-[#2962ff]'
+                    : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
+                }`}
+              >
+                <MoveLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => emitUpdateDrawing({ ...selectedDrawing, extendRight: !selectedDrawing.extendRight })}
+                title="Extend right"
+                className={`p-1 rounded cursor-pointer ${
+                  selectedDrawing.extendRight
+                    ? 'bg-[#2962ff]/20 text-[#2962ff]'
+                    : 'text-[#7a7a82] hover:bg-[#f4f4f6] dark:hover:bg-[#262629]'
+                }`}
+              >
+                <MoveRight className="w-3.5 h-3.5" />
+              </button>
+            </>
           )}
 
           {/* Fill opacity toggle for shaded shapes */}
@@ -5014,6 +5043,13 @@ export const PriceChart: React.FC<PriceChartProps> = ({
             selectedDrawing.type === 'ellipse' ||
             selectedDrawing.type === 'triangle' ||
             selectedDrawing.type === 'channel' ||
+            selectedDrawing.type === 'sector' ||
+            selectedDrawing.type === 'posforecast' ||
+            selectedDrawing.type === 'pricerange' ||
+            selectedDrawing.type === 'daterange' ||
+            selectedDrawing.type === 'datepricerange' ||
+            selectedDrawing.type === 'fib' ||
+            selectedDrawing.type === 'fibext' ||
             selectedDrawing.type === 'highlighter') && (
             <button
               type="button"
@@ -5774,4 +5810,4 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       />
     </div>
   );
-};
+});

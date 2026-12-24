@@ -192,7 +192,7 @@ export function generateReferenceDataset(
   const isCrypto = preset.assetClass === 'Crypto';
   const isFx = preset.assetClass === 'Forex';
   const tfSec = timeframeToSeconds(interval);
-  const count = 10000;
+  const count = 1500;
   const nowSec = Math.floor(Date.now() / 1000);
   const alignedEnd = Math.floor(nowSec / tfSec) * tfSec;
   const startSec = alignedEnd - (count - 1) * tfSec;
@@ -419,54 +419,94 @@ export async function fetchYahooWatchlistTickers(
   }
 }
 
+const DATASET_CACHE_MAX = 40;
+const datasetCache = new Map<string, { expiresAt: number; data: MarketDataset }>();
+const inflightDatasets = new Map<string, Promise<MarketDataset>>();
+
+function setDatasetCache(key: string, data: MarketDataset, interval: Timeframe) {
+  if (datasetCache.size >= DATASET_CACHE_MAX) {
+    const oldest = datasetCache.keys().next().value;
+    if (oldest) datasetCache.delete(oldest);
+  }
+  const ttlMs = isIntradayTimeframe(interval) ? 20_000 : 60_000;
+  datasetCache.set(key, { expiresAt: Date.now() + ttlMs, data });
+}
+
 export async function fetchMarketDataset(
   symbol: string,
   interval: Timeframe,
   range: DateRange,
   exchange: CcxtExchangeId = 'binance',
   sinceMs?: number,
-  limit = 10000
+  limit = 1500
 ): Promise<MarketDataset> {
   const cleanSymbol = symbol.trim().toUpperCase() || 'BTC/USDT';
+  const useCache = sinceMs === undefined && limit >= 500;
+  const cacheKey = `${isCryptoPair(cleanSymbol) ? exchange : 'yahoo'}:${cleanSymbol}:${interval}:${range}:${limit}`;
 
-  // Route crypto pairs (e.g. BTC/USDT, ETH/USD) through CCXT
-  if (isCryptoPair(cleanSymbol)) {
-    try {
-      return await fetchCcxtDataset(exchange, cleanSymbol, interval, limit, sinceMs);
-    } catch {
-      return generateReferenceDataset(cleanSymbol, interval, range, exchange);
+  if (useCache) {
+    const hit = datasetCache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.data;
     }
+    const existing = inflightDatasets.get(cacheKey);
+    if (existing) return existing;
   }
 
-  // Equities / ETFs route through Yahoo Finance historical endpoint
-  const yahooInterval =
-    interval === '1w' || interval === '1M'
-      ? '1wk'
-      : isIntradayTimeframe(interval)
-        ? '1h'
-        : '1d';
-  try {
-    const params = new URLSearchParams({
-      symbol: cleanSymbol,
-      range,
-      interval: yahooInterval,
-    });
-    const res = await fetch(`/api/market-data?${params.toString()}`);
-    if (res.ok) {
-      const data = (await res.json()) as MarketDataset;
-      if (Array.isArray(data.bars) && data.bars.length >= 15) {
-        return {
-          ...data,
-          interval,
-          source: 'yahoo',
-        };
+  const run = async (): Promise<MarketDataset> => {
+    // Route crypto pairs (e.g. BTC/USDT, ETH/USD) through CCXT
+    if (isCryptoPair(cleanSymbol)) {
+      try {
+        const ds = await fetchCcxtDataset(exchange, cleanSymbol, interval, limit, sinceMs);
+        if (useCache) setDatasetCache(cacheKey, ds, interval);
+        return ds;
+      } catch {
+        return generateReferenceDataset(cleanSymbol, interval, range, exchange);
       }
     }
-  } catch {
-    // Fallback cleanly
+
+    // Equities / ETFs route through Yahoo Finance historical endpoint
+    const yahooInterval =
+      interval === '1w' || interval === '1M'
+        ? '1wk'
+        : isIntradayTimeframe(interval)
+          ? '1h'
+          : '1d';
+    try {
+      const params = new URLSearchParams({
+        symbol: cleanSymbol,
+        range,
+        interval: yahooInterval,
+      });
+      const res = await fetch(`/api/market-data?${params.toString()}`);
+      if (res.ok) {
+        const data = (await res.json()) as MarketDataset;
+        if (Array.isArray(data.bars) && data.bars.length >= 15) {
+          const ds: MarketDataset = {
+            ...data,
+            interval,
+            source: 'yahoo',
+          };
+          if (useCache) setDatasetCache(cacheKey, ds, interval);
+          return ds;
+        }
+      }
+    } catch {
+      // Fallback cleanly
+    }
+
+    return generateReferenceDataset(cleanSymbol, interval, range, exchange);
+  };
+
+  if (!useCache) {
+    return run();
   }
 
-  return generateReferenceDataset(cleanSymbol, interval, range, exchange);
+  const promise = run().finally(() => {
+    inflightDatasets.delete(cacheKey);
+  });
+  inflightDatasets.set(cacheKey, promise);
+  return promise;
 }
 
 export interface HistoricalDownloadResult extends MarketDataset {

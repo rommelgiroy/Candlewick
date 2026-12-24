@@ -41,6 +41,7 @@ import {
   BookOpen,
   Bot,
   Pencil,
+  Link2,
 } from 'lucide-react';
 import {
   CCXT_EXCHANGES,
@@ -338,6 +339,19 @@ function loadGridState(): SavedGridState {
   }
 }
 
+const FooterClock: React.FC<{ timezone: string }> = React.memo(({ timezone }) => {
+  const [text, setText] = useState<string>(() => formatTimezoneClock(new Date(), timezone));
+
+  useEffect(() => {
+    const tick = () => setText(formatTimezoneClock(new Date(), timezone));
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [timezone]);
+
+  return <span className="text-[#111113] dark:text-[#e4e4e7] font-semibold">{text}</span>;
+});
+
 export default function App() {
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [layout, setLayout] = useState<StudioLayout>('dock');
@@ -377,14 +391,10 @@ export default function App() {
   const [activeQuickRange, setActiveQuickRange] = useState<string>('ALL');
   const [timezone, setTimezone] = useState<string>(() => loadSavedTimezone());
   const [showTimezoneModal, setShowTimezoneModal] = useState<boolean>(false);
-  const [clockTime, setClockTime] = useState<string>(() =>
-    formatTimezoneClock(new Date(), timezone)
-  );
 
   const handleSelectTimezone = useCallback((tzId: string) => {
     setTimezone(tzId);
     saveTimezone(tzId);
-    setClockTime(formatTimezoneClock(new Date(), tzId));
   }, []);
 
   // Saved strategies (localStorage) — Pine Editor opens empty by default
@@ -668,14 +678,6 @@ export default function App() {
     }
   }, [chartTabs]);
 
-  // Live footer clock formatted in active timezone
-  useEffect(() => {
-    const tick = () => setClockTime(formatTimezoneClock(new Date(), timezone));
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [timezone]);
-
   // Close Indicators, Timeframe & Layout dropdowns on outside click
   useEffect(() => {
     if (!showIndicatorsMenu && !showTimeframeMenu && !showLayoutMenu) return;
@@ -801,6 +803,7 @@ export default function App() {
   );
 
   // Load historical market data via CCXT (crypto pairs) or Yahoo (equities) with fallback
+  const loadReqIdRef = useRef(0);
   const loadSymbol = useCallback(
     async (
       sym: string,
@@ -810,6 +813,7 @@ export default function App() {
     ) => {
       const clean = sym.trim().toUpperCase();
       if (!clean) return;
+      const reqId = ++loadReqIdRef.current;
       setLoadingData(true);
       setFocusedTradeId(null);
       setReplayPlaying(false);
@@ -822,13 +826,16 @@ export default function App() {
       setActiveTicker(null);
       try {
         const next = await fetchMarketDataset(clean, tf, rng, exId);
+        if (reqId !== loadReqIdRef.current) return;
         setDataset(next);
         setSymbolInput(next.symbol);
         if (next.bars.length > 0) {
           lastPriceRef.current = next.bars[next.bars.length - 1].close;
         }
       } finally {
-        setLoadingData(false);
+        if (reqId === loadReqIdRef.current) {
+          setLoadingData(false);
+        }
       }
     },
     [exchange]
@@ -1174,10 +1181,16 @@ export default function App() {
   }
   const backtestBars = backtestBarsRef.current.bars;
 
-  // Execute Pine Script backtest on structural / bar-close changes
+  // Execute Pine Script backtest only when a strategy is active on chart or the editor/tester is open
+  const isStrategyNeeded =
+    Boolean(appliedCode.trim()) &&
+    (strategyOnChart || isEditorPanelOpen);
   const backtestResult: BacktestResult = useMemo(() => {
+    if (!isStrategyNeeded) {
+      return runPineBacktest('', [], dataset.interval, inputOverrides);
+    }
     return runPineBacktest(appliedCode, backtestBars, dataset.interval, inputOverrides);
-  }, [appliedCode, backtestBars, dataset.interval, inputOverrides]);
+  }, [isStrategyNeeded, appliedCode, backtestBars, dataset.interval, inputOverrides]);
 
   // Compute quick-add TradingView overlays and merge with strategy plots
   const quickData = useMemo(
@@ -1961,6 +1974,9 @@ export default function App() {
   const handleDuplicateDrawingForSymbol = useCallback(
     (sym: string, src: ChartDrawing) => {
       const shiftBar = 4;
+      const paneTf =
+        gridPanes.find((p) => p.id === src.paneId)?.interval ?? dataset.interval;
+      const dt = shiftBar * timeframeToSeconds(paneTf);
       const copy: ChartDrawing = {
         ...src,
         id: `d-${Date.now()}`,
@@ -1968,16 +1984,21 @@ export default function App() {
         bar1: src.bar1 + shiftBar,
         bar2: src.bar2 + shiftBar,
         bar3: src.bar3 !== undefined ? src.bar3 + shiftBar : undefined,
+        time1: typeof src.time1 === 'number' ? src.time1 + dt : undefined,
+        time2: typeof src.time2 === 'number' ? src.time2 + dt : undefined,
+        time3: typeof src.time3 === 'number' ? src.time3 + dt : undefined,
         points: src.points?.map((p) => ({ bar: p.bar + shiftBar, price: p.price })),
+        pointsTime: src.pointsTime?.map((t) => t + dt),
       };
       handleAddDrawingForSymbol(sym, copy);
     },
-    [handleAddDrawingForSymbol]
+    [handleAddDrawingForSymbol, gridPanes, dataset.interval]
   );
 
   const handleDuplicateDrawing = useCallback(
     (src: ChartDrawing) => {
       const shiftBar = 4;
+      const dt = shiftBar * timeframeToSeconds(dataset.interval);
       const copy: ChartDrawing = {
         ...src,
         id: `d-${Date.now()}`,
@@ -1985,7 +2006,11 @@ export default function App() {
         bar1: src.bar1 + shiftBar,
         bar2: src.bar2 + shiftBar,
         bar3: typeof src.bar3 === 'number' ? src.bar3 + shiftBar : src.bar3,
+        time1: typeof src.time1 === 'number' ? src.time1 + dt : undefined,
+        time2: typeof src.time2 === 'number' ? src.time2 + dt : undefined,
+        time3: typeof src.time3 === 'number' ? src.time3 + dt : undefined,
         points: src.points ? src.points.map((p) => ({ ...p, bar: p.bar + shiftBar })) : undefined,
+        pointsTime: src.pointsTime?.map((t) => t + dt),
       };
       setDrawingsMap((prev) => {
         const cur = prev[dataset.symbol] ?? [];
@@ -1997,7 +2022,7 @@ export default function App() {
       });
       showToast('info', 'Duplicated drawing');
     },
-    [dataset.symbol, pushUndo, showToast]
+    [dataset.symbol, dataset.interval, pushUndo, showToast]
   );
 
   const handleUndoDrawing = useCallback((targetSym?: string | unknown) => {
@@ -2674,23 +2699,19 @@ export default function App() {
   };
 
   const handleToggleGridSync = (key: keyof GridSyncOptions) => {
-    setGridSync((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
-      if (next.symbol && key === 'symbol') {
-        setGridPanes((panes) =>
-          panes.map((p) => ({ ...p, symbol: dataset.symbol, exchange }))
-        );
-      }
-      if (next.chartType && key === 'chartType') {
-        setGridPanes((panes) =>
-          panes.map((p) => ({ ...p, chartType, renkoBrickMode, renkoBrickSize }))
-        );
-      }
-      if (next.interval && key === 'interval') {
-        setGridPanes((panes) => panes.map((p) => ({ ...p, interval })));
-      }
-      return next;
-    });
+    const enabling = !gridSync[key];
+    setGridSync((prev) => ({ ...prev, [key]: !prev[key] }));
+    if (enabling && key === 'symbol') {
+      setGridPanes((panes) =>
+        panes.map((p) => ({ ...p, symbol: dataset.symbol, exchange }))
+      );
+    } else if (enabling && key === 'chartType') {
+      setGridPanes((panes) =>
+        panes.map((p) => ({ ...p, chartType, renkoBrickMode, renkoBrickSize }))
+      );
+    } else if (enabling && key === 'interval') {
+      setGridPanes((panes) => panes.map((p) => ({ ...p, interval })));
+    }
   };
 
   const handleCreateAlertFromDrawing = useCallback(
@@ -2757,6 +2778,16 @@ export default function App() {
     );
   }, []);
 
+  const handleToggleStrategyVisible = useCallback(() => {
+    setStrategyVisible((v) => !v);
+  }, []);
+
+  const handleRemoveStrategy = useCallback(() => {
+    setStrategyOnChart(false);
+    setFocusedTradeId(null);
+    showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
+  }, [showToast]);
+
   const renderPrimaryPriceChart = (compactMode = false, hideFavBar = false) => (
     <PriceChart
       paneId="pane-0"
@@ -2794,12 +2825,8 @@ export default function App() {
       strategyTitle={backtestResult.config.title || activeStrategy?.name || ''}
       strategyOnChart={!pane0HideIndicators && strategyOnChart && appliedCode.trim().length > 0}
       strategyVisible={strategyVisible}
-      onToggleStrategyVisible={() => setStrategyVisible((v) => !v)}
-      onRemoveStrategy={() => {
-        setStrategyOnChart(false);
-        setFocusedTradeId(null);
-        showToast('info', 'Strategy removed from chart — click Add to Chart to restore');
-      }}
+      onToggleStrategyVisible={handleToggleStrategyVisible}
+      onRemoveStrategy={handleRemoveStrategy}
       quickIndicatorChips={pane0HideIndicators ? EMPTY_INDICATOR_CHIPS : quickIndicatorChips}
       onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
       onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
@@ -3034,7 +3061,33 @@ export default function App() {
                       ))}
                     </select>
                     <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
-                    <span className="font-mono text-[#52525b] dark:text-[#b4b4ba]">{dataset.interval}</span>
+                    <select
+                      value={interval}
+                      onChange={(e) => {
+                        const tf = e.target.value as Timeframe;
+                        setIntervalState(tf);
+                        setChartTabs((prev) =>
+                          prev.map((t) => (t.id === activeTabId ? { ...t, timeframe: tf } : t))
+                        );
+                        setGridPanes((prev) =>
+                          prev.map((p) => (p.id === 'pane-0' ? { ...p, interval: tf } : p))
+                        );
+                        void loadSymbol(dataset.symbol, tf, range, exchange);
+                      }}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      aria-label={`Timeframe for ${dataset.symbol}`}
+                      className="bg-transparent font-mono text-[11px] text-[#52525b] dark:text-[#b4b4ba] focus:outline-none cursor-pointer"
+                    >
+                      {TIMEFRAME_OPTIONS.map((tf) => (
+                        <option
+                          key={tf.id}
+                          value={tf.id}
+                          className="bg-white dark:bg-[#1a1a1d] text-[#111113] dark:text-white"
+                        >
+                          {tf.label}
+                        </option>
+                      ))}
+                    </select>
                     <span className="text-[#a1a1aa] dark:text-[#52525b]">·</span>
                     <span className="text-[10px] font-mono text-[#71717a]">Primary</span>
                   </div>
@@ -3093,6 +3146,13 @@ export default function App() {
                   onToggleQuickIndicatorVisible={handleToggleQuickIndicatorVisible}
                   onOpenQuickIndicatorSettings={(id) => setEditingIndicatorId(id)}
                   onRemoveQuickIndicator={handleRemoveQuickIndicator}
+                  pineCode={appliedCode}
+                  pineInputOverrides={inputOverrides}
+                  strategyOnChart={strategyOnChart}
+                  strategyVisible={strategyVisible}
+                  strategyTitle={backtestResult.config.title || activeStrategy?.name || ''}
+                  onToggleStrategyVisible={handleToggleStrategyVisible}
+                  onRemoveStrategy={handleRemoveStrategy}
                   drawings={getPaneDrawings(pane.symbol, pane.id)}
                   alerts={alerts}
                   isReplayActive={replayActive}
@@ -3117,18 +3177,15 @@ export default function App() {
                     setMaximizedPaneId((id) => (id === pane.id ? null : pane.id))
                   }
                   onUpdatePane={(patch) => {
+                    // Per-pane header timeframe changes always affect only that pane
                     setGridPanes((prev) =>
                       prev.map((p) => {
-                        if (patch.interval && gridSync.interval) return { ...p, interval: patch.interval };
                         if (patch.symbol && gridSync.symbol) {
                           return { ...p, symbol: patch.symbol, exchange: patch.exchange ?? p.exchange };
                         }
                         return p.id === pane.id ? { ...p, ...patch } : p;
                       })
                     );
-                    if (patch.interval && gridSync.interval) {
-                      handleSelectTimeframe(patch.interval);
-                    }
                   }}
                   onAddDrawing={handleAddDrawingForSymbol}
                   onUpdateDrawing={handleUpdateDrawingForSymbol}
@@ -3517,6 +3574,11 @@ export default function App() {
     void loadSymbol(clean, interval, range, exId);
   };
 
+  const activeToolbarTimeframe: Timeframe =
+    gridMode !== '1x1' && focusedPaneId !== 'pane-0' && !gridSync.interval
+      ? focusedPane.interval
+      : interval;
+
   const handleSelectTimeframe = (tf: Timeframe) => {
     if (gridMode !== '1x1' && focusedPaneId !== 'pane-0' && !gridSync.interval) {
       setGridPanes((prev) =>
@@ -3532,8 +3594,12 @@ export default function App() {
     );
     if (gridSync.interval) {
       setGridPanes((prev) => prev.map((p) => ({ ...p, interval: tf })));
+    } else {
+      setGridPanes((prev) =>
+        prev.map((p) => (p.id === 'pane-0' ? { ...p, interval: tf } : p))
+      );
     }
-    void loadSymbol(symbolInput, tf, range, exchange);
+    void loadSymbol(dataset.symbol || symbolInput, tf, range, exchange);
   };
 
   const handleApplyQuickRange = (key: string) => {
@@ -3736,10 +3802,19 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowTimeframeMenu((v) => !v)}
+              title={
+                gridMode !== '1x1' && gridSync.interval
+                  ? 'Timeframe synced across all grid panes'
+                  : 'Select timeframe for active chart'
+              }
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium text-[#111113] dark:text-[#e4e4e7] hover:bg-[#f4f4f6] dark:hover:bg-[#222226] transition-colors cursor-pointer whitespace-nowrap"
             >
+              {gridMode !== '1x1' && gridSync.interval && (
+                <Link2 className="w-3 h-3 text-[#0fa981]" />
+              )}
               <span className="font-mono">
-                {TIMEFRAME_OPTIONS.find((t) => t.id === interval)?.label ?? interval}
+                {TIMEFRAME_OPTIONS.find((t) => t.id === activeToolbarTimeframe)?.label ??
+                  activeToolbarTimeframe}
               </span>
               <ChevronDown className="w-3 h-3 text-[#71717a]" />
             </button>
@@ -3758,7 +3833,7 @@ export default function App() {
                           type="button"
                           onClick={() => handleSelectTimeframe(tf.id)}
                           className={`px-1.5 py-1 text-[11px] font-mono rounded-md text-center transition-colors cursor-pointer ${
-                            interval === tf.id
+                            activeToolbarTimeframe === tf.id
                               ? 'bg-[#0fa981] text-white font-semibold'
                               : 'text-[#111113] dark:text-[#d4d4d8] hover:bg-[#f4f4f6] dark:hover:bg-[#26262a]'
                           }`}
@@ -5408,7 +5483,7 @@ export default function App() {
             aria-label="Change chart time zone"
             className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums text-[#71717a] dark:text-[#a1a1aa] hover:text-[#111113] dark:hover:text-white hover:bg-[#f4f4f6] dark:hover:bg-[#222226] border border-transparent hover:border-[#e4e4e7] dark:hover:border-[#2a2a2e] transition-all cursor-pointer group"
           >
-            <span className="text-[#111113] dark:text-[#e4e4e7] font-semibold">{clockTime}</span>
+            <FooterClock timezone={timezone} />
             <span className="px-1.5 py-0.2 text-[10px] rounded bg-[#f4f4f6] dark:bg-[#26262a] text-[#71717a] dark:text-[#9a9aa0] border border-[#e4e4e7] dark:border-[#323236] group-hover:border-[#0fa981]/50 group-hover:text-[#0fa981]">
               {getTimezoneOffsetLabel(timezone)}
             </span>

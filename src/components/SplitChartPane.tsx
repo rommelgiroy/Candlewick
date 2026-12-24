@@ -9,10 +9,12 @@ import {
   isCryptoPair,
   timeframeToSeconds,
 } from '../data/marketData';
+import { runPineBacktest } from '../engine/pineEngine';
 import { getDisplaySymbol } from '../utils/marketSpecs';
 import { computeQuickIndicators } from '../utils/quickIndicators';
 import type {
   AlertRule,
+  BacktestResult,
   BgColorEvent,
   ChartDrawing,
   ChartPaneConfig,
@@ -22,6 +24,7 @@ import type {
   DrawingTool,
   HLineDef,
   MarketDataset,
+  PineInputOverrides,
   PlotSeries,
   PlotShapeDef,
   QuickIndicatorInstance,
@@ -38,6 +41,8 @@ const EMPTY_BG_COLORS: BgColorEvent[] = [];
 const EMPTY_TRADES: TradeRecord[] = [];
 const EMPTY_QUICK_INDICATORS: QuickIndicatorInstance[] = [];
 const EMPTY_INDICATOR_CHIPS: QuickIndicatorChip[] = [];
+const EMPTY_INPUT_OVERRIDES: PineInputOverrides = {};
+const PANE_BAR_LIMIT = 800;
 
 export interface PaneEyeMenuProps {
   paneLabel: string;
@@ -230,9 +235,16 @@ interface SplitChartPaneProps {
   onApplyChartTemplate?: (id: string) => void;
   onDeleteChartTemplate?: (id: string) => void;
   onResetChartTemplate?: () => void;
+  pineCode?: string;
+  pineInputOverrides?: PineInputOverrides;
+  strategyOnChart?: boolean;
+  strategyVisible?: boolean;
+  strategyTitle?: string;
+  onToggleStrategyVisible?: () => void;
+  onRemoveStrategy?: () => void;
 }
 
-export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
+export const SplitChartPane: React.FC<SplitChartPaneProps> = React.memo(({
   pane,
   isFocused,
   isMaximized,
@@ -282,6 +294,13 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   onApplyChartTemplate,
   onDeleteChartTemplate,
   onResetChartTemplate,
+  pineCode = '',
+  pineInputOverrides = EMPTY_INPUT_OVERRIDES,
+  strategyOnChart = false,
+  strategyVisible = true,
+  strategyTitle = '',
+  onToggleStrategyVisible,
+  onRemoveStrategy,
 }) => {
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -289,38 +308,52 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   const [liveTick, setLiveTick] = useState<{ price: number; direction: 'up' | 'down' | 'flat'; seq: number } | null>(null);
   const lastPriceRef = React.useRef<number | null>(null);
   const customFromLoadedRef = React.useRef<string>('');
+  const reqIdRef = React.useRef(0);
 
   const loadData = useCallback(async () => {
+    const reqId = ++reqIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      const next = await fetchMarketDataset(pane.symbol, pane.interval, range, pane.exchange);
+      const next = await fetchMarketDataset(
+        pane.symbol,
+        pane.interval,
+        range,
+        pane.exchange,
+        undefined,
+        PANE_BAR_LIMIT
+      );
+      if (reqId !== reqIdRef.current) return;
       setDataset(next);
       customFromLoadedRef.current = '';
       if (next.bars.length > 0) lastPriceRef.current = next.bars[next.bars.length - 1].close;
     } catch (err) {
+      if (reqId !== reqIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Unable to load chart data');
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   }, [pane.symbol, pane.interval, pane.exchange, range]);
 
   useEffect(() => {
+    const reqId = ++reqIdRef.current;
     let active = true;
     setLoading(true);
     setError(null);
     customFromLoadedRef.current = '';
-    fetchMarketDataset(pane.symbol, pane.interval, range, pane.exchange)
+    fetchMarketDataset(pane.symbol, pane.interval, range, pane.exchange, undefined, PANE_BAR_LIMIT)
       .then((next) => {
-        if (!active) return;
+        if (!active || reqId !== reqIdRef.current) return;
         setDataset(next);
         if (next.bars.length > 0) lastPriceRef.current = next.bars[next.bars.length - 1].close;
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Unable to load chart data');
+        if (active && reqId === reqIdRef.current) {
+          setError(err instanceof Error ? err.message : 'Unable to load chart data');
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active && reqId === reqIdRef.current) setLoading(false);
       });
     return () => {
       active = false;
@@ -383,8 +416,8 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
       setLiveTick({ price: snap.last, direction: dir, seq: Date.now() });
       setDataset((cur) => {
         if (!cur || cur.bars.length === 0) return cur;
-        const bars = [...cur.bars];
-        const last = bars[bars.length - 1];
+        const prevBars = cur.bars;
+        const last = prevBars[prevBars.length - 1];
         const nowSec = Math.floor(Date.now() / 1000);
         const bucketStart = Math.floor(nowSec / tfSec) * tfSec;
         if (bucketStart > last.time) {
@@ -393,7 +426,7 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             tfSec < 86400
               ? `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
               : `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-          bars.push({
+          const nextBar = {
             time: bucketStart,
             date: dateStr,
             open: last.close,
@@ -401,22 +434,32 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             low: Math.min(last.close, snap.last),
             close: snap.last,
             volume: 0,
-          });
-        } else {
-          bars[bars.length - 1] = {
-            ...last,
-            high: Math.max(last.high, snap.last),
-            low: Math.min(last.low, snap.last),
-            close: snap.last,
           };
+          const nextBars =
+            prevBars.length >= PANE_BAR_LIMIT
+              ? [...prevBars.slice(-(PANE_BAR_LIMIT - 1)), nextBar]
+              : [...prevBars, nextBar];
+          return { ...cur, bars: nextBars };
         }
+        const nextHigh = Math.max(last.high, snap.last);
+        const nextLow = Math.min(last.low, snap.last);
+        if (snap.last === last.close && nextHigh === last.high && nextLow === last.low) {
+          return cur;
+        }
+        const bars = prevBars.slice();
+        bars[bars.length - 1] = {
+          ...last,
+          high: nextHigh,
+          low: nextLow,
+          close: snap.last,
+        };
         return { ...cur, bars };
       });
     };
 
     const id = window.setInterval(() => {
       void pollTick();
-    }, 3000);
+    }, 3500);
     return () => {
       active = false;
       window.clearInterval(id);
@@ -513,6 +556,79 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
     if (hideIndicators || quickIndicators.length === 0) return null;
     return computeQuickIndicators(transformed.bars, quickIndicators);
   }, [transformed.bars, quickIndicators, hideIndicators]);
+
+  const hasPineScript = Boolean(pineCode && pineCode.trim().length > 0);
+  const showPineOverlays = !hideIndicators && strategyOnChart && strategyVisible && hasPineScript;
+
+  // Guard Pine execution so intra-bar live ticks do not re-run the interpreter every few seconds
+  const pineBarSig = `${pane.symbol}:${pane.interval}:${syncedBars.length}:${syncedBars[0]?.time ?? 0}:${syncedBars[syncedBars.length - 1]?.time ?? 0}`;
+  const pineBarsRef = useRef<{ sig: string; bars: typeof syncedBars }>({ sig: '', bars: [] });
+  if (pineBarsRef.current.sig !== pineBarSig) {
+    pineBarsRef.current = { sig: pineBarSig, bars: syncedBars };
+  }
+  const pineBars = pineBarsRef.current.bars;
+
+  const pineResult: BacktestResult | null = useMemo(() => {
+    if (!showPineOverlays || pineBars.length === 0) return null;
+    return runPineBacktest(pineCode, pineBars, pane.interval, pineInputOverrides);
+  }, [showPineOverlays, pineCode, pineBars, pane.interval, pineInputOverrides]);
+
+  const mergedPlots = useMemo(() => {
+    const q = quickData?.plots ?? EMPTY_PLOTS;
+    if (!showPineOverlays || !pineResult || pineResult.plots.length === 0) return q;
+    return q.length === 0 ? pineResult.plots : [...pineResult.plots, ...q];
+  }, [showPineOverlays, pineResult, quickData?.plots]);
+
+  const mergedHlines = useMemo(() => {
+    const q = quickData?.hlines ?? EMPTY_HLINES;
+    if (!showPineOverlays || !pineResult || pineResult.hlines.length === 0) return q;
+    return q.length === 0 ? pineResult.hlines : [...pineResult.hlines, ...q];
+  }, [showPineOverlays, pineResult, quickData?.hlines]);
+
+  const mergedPlotShapes = useMemo(() => {
+    const q = quickData?.plotShapes ?? EMPTY_PLOT_SHAPES;
+    if (!showPineOverlays || !pineResult || pineResult.plotShapes.length === 0) return q;
+    return q.length === 0 ? pineResult.plotShapes : [...pineResult.plotShapes, ...q];
+  }, [showPineOverlays, pineResult, quickData?.plotShapes]);
+
+  const mergedBgColors = useMemo(() => {
+    const q = quickData?.bgColors ?? EMPTY_BG_COLORS;
+    if (!showPineOverlays || !pineResult || pineResult.bgColors.length === 0) return q;
+    return q.length === 0 ? pineResult.bgColors : [...pineResult.bgColors, ...q];
+  }, [showPineOverlays, pineResult, quickData?.bgColors]);
+
+  const handlePaneAddDrawing = useMemo(
+    () => (onAddDrawing ? (d: ChartDrawing) => onAddDrawing(pane.symbol, d) : undefined),
+    [onAddDrawing, pane.symbol]
+  );
+  const handlePaneUpdateDrawing = useMemo(
+    () => (onUpdateDrawing ? (d: ChartDrawing) => onUpdateDrawing(pane.symbol, d) : undefined),
+    [onUpdateDrawing, pane.symbol]
+  );
+  const handlePaneDeleteDrawing = useMemo(
+    () => (onDeleteDrawing ? (id: string) => onDeleteDrawing(pane.symbol, id) : undefined),
+    [onDeleteDrawing, pane.symbol]
+  );
+  const handlePaneDuplicateDrawing = useMemo(
+    () => (onDuplicateDrawing ? (d: ChartDrawing) => onDuplicateDrawing(pane.symbol, d) : undefined),
+    [onDuplicateDrawing, pane.symbol]
+  );
+  const handlePaneCreateAlertFromDrawing = useMemo(
+    () =>
+      onCreateAlertFromDrawing
+        ? (d: ChartDrawing, p: number) => onCreateAlertFromDrawing(pane.symbol, d, p)
+        : undefined,
+    [onCreateAlertFromDrawing, pane.symbol]
+  );
+  const handlePaneAddAlertAtPrice = useMemo(
+    () =>
+      onAddAlertAtPrice ? (p: number) => onAddAlertAtPrice(pane.symbol, p) : undefined,
+    [onAddAlertAtPrice, pane.symbol]
+  );
+  const handlePaneRemoveAllDrawings = useMemo(
+    () => (onRemoveAllDrawings ? () => onRemoveAllDrawings(pane.symbol) : undefined),
+    [onRemoveAllDrawings, pane.symbol]
+  );
 
   return (
     <div
@@ -622,11 +738,18 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             paneId={pane.id}
             symbol={pane.symbol}
             bars={transformed.bars}
-            plots={quickData?.plots ?? EMPTY_PLOTS}
-            hlines={quickData?.hlines ?? EMPTY_HLINES}
-            plotShapes={quickData?.plotShapes ?? EMPTY_PLOT_SHAPES}
-            bgColors={quickData?.bgColors ?? EMPTY_BG_COLORS}
-            trades={EMPTY_TRADES}
+            plots={mergedPlots}
+            hlines={mergedHlines}
+            plotShapes={mergedPlotShapes}
+            bgColors={mergedBgColors}
+            fills={showPineOverlays && pineResult ? pineResult.fills : undefined}
+            polylines={showPineOverlays && pineResult ? pineResult.polylines : undefined}
+            lines={showPineOverlays && pineResult ? pineResult.lines : undefined}
+            boxes={showPineOverlays && pineResult ? pineResult.boxes : undefined}
+            labels={showPineOverlays && pineResult ? pineResult.labels : undefined}
+            lineFills={showPineOverlays && pineResult ? pineResult.lineFills : undefined}
+            barColors={showPineOverlays && pineResult ? pineResult.barColors : undefined}
+            trades={showPineOverlays && pineResult ? pineResult.trades : EMPTY_TRADES}
             isDark={isDark}
             timeframe={pane.interval}
             isReplayActive={isReplayActive}
@@ -640,36 +763,33 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             magnetMode={magnetMode}
             stayInDrawingMode={stayInDrawingMode}
             hideDrawings={hideDrawings}
+            strategyTitle={pineResult?.config.title || strategyTitle}
+            strategyOnChart={!hideIndicators && strategyOnChart && hasPineScript}
+            strategyVisible={strategyVisible}
+            onToggleStrategyVisible={onToggleStrategyVisible}
+            onRemoveStrategy={onRemoveStrategy}
             quickIndicatorChips={hideIndicators ? EMPTY_INDICATOR_CHIPS : quickIndicatorChips}
             onToggleQuickIndicatorVisible={onToggleQuickIndicatorVisible}
             onOpenQuickIndicatorSettings={onOpenQuickIndicatorSettings}
             onRemoveQuickIndicator={onRemoveQuickIndicator}
             onFocus={onFocus}
             drawings={drawings}
-            onAddDrawing={onAddDrawing ? (d) => onAddDrawing(pane.symbol, d) : undefined}
-            onUpdateDrawing={onUpdateDrawing ? (d) => onUpdateDrawing(pane.symbol, d) : undefined}
-            onDeleteDrawing={onDeleteDrawing ? (id) => onDeleteDrawing(pane.symbol, id) : undefined}
-            onDuplicateDrawing={onDuplicateDrawing ? (d) => onDuplicateDrawing(pane.symbol, d) : undefined}
+            onAddDrawing={handlePaneAddDrawing}
+            onUpdateDrawing={handlePaneUpdateDrawing}
+            onDeleteDrawing={handlePaneDeleteDrawing}
+            onDuplicateDrawing={handlePaneDuplicateDrawing}
             onFinishTool={onFinishTool}
             alerts={alerts}
-            onCreateAlertFromDrawing={
-              onCreateAlertFromDrawing
-                ? (d, p) => onCreateAlertFromDrawing(pane.symbol, d, p)
-                : undefined
-            }
+            onCreateAlertFromDrawing={handlePaneCreateAlertFromDrawing}
             syncCrosshair={syncCrosshair}
             compact
             hideFavoriteBar
             timezone={timezone}
             onCopyPrice={onCopyPrice}
-            onAddAlertAtPrice={
-              onAddAlertAtPrice ? (p) => onAddAlertAtPrice(pane.symbol, p) : undefined
-            }
+            onAddAlertAtPrice={handlePaneAddAlertAtPrice}
             onOpenObjectTree={onOpenObjectTree}
             onRemoveAllIndicators={onRemoveAllIndicators}
-            onRemoveAllDrawings={
-              onRemoveAllDrawings ? () => onRemoveAllDrawings(pane.symbol) : undefined
-            }
+            onRemoveAllDrawings={handlePaneRemoveAllDrawings}
             chartTemplates={chartTemplates}
             onSaveChartTemplate={onSaveChartTemplate}
             onApplyChartTemplate={onApplyChartTemplate}
@@ -680,4 +800,4 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
       </div>
     </div>
   );
-};
+});

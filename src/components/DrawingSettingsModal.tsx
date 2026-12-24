@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, RotateCcw, Trash2, X, ChevronDown, Bookmark, Save } from 'lucide-react';
+import { Plus, RotateCcw, Trash2, X, ChevronDown, Bookmark } from 'lucide-react';
 import type { ChartDrawing, FibLevelDef } from '../types/trading';
 import {
   DEFAULT_FIB_EXT_LEVELS,
@@ -110,14 +110,14 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
   const target = drawing.price2;
   const stop = getStopPrice(drawing);
   const reward = Math.abs(target - entry);
-  const risk = Math.max(1e-9, Math.abs(entry - stop));
-  const rr = reward / risk;
+  const risk = Math.abs(entry - stop);
+  const rr = risk > 1e-9 ? reward / risk : 0;
   const tgtPct = entry > 0 ? (reward / entry) * 100 : 0;
   const stpPct = entry > 0 ? (risk / entry) * 100 : 0;
   const accountSize = drawing.accountSize ?? 10000;
   const riskPct = drawing.riskPct ?? 1;
   const riskUsd = (accountSize * riskPct) / 100;
-  const qty = entry > 0 ? riskUsd / (entry * (stpPct / 100)) : 0;
+  const qty = entry > 0 && risk > 1e-9 ? riskUsd / risk : 0;
   const targetUsd = riskUsd * rr;
 
   return (
@@ -408,8 +408,10 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
               )}
 
-              {/* Trendline / Ray / Arrow Extensions & Stats */}
+              {/* Trendline / Ray / Extended Line / Arrow / Channel Extensions & Stats */}
               {(drawing.type === 'trendline' ||
+                drawing.type === 'ray' ||
+                drawing.type === 'extline' ||
                 drawing.type === 'arrow' ||
                 drawing.type === 'channel') && (
                 <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
@@ -417,29 +419,33 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                     Line Extensions & Stats
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-xs">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={drawing.extendRight ?? false}
-                        onChange={(e) =>
-                          onUpdate({ ...drawing, extendRight: e.target.checked })
-                        }
-                        className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
-                      />
-                      <span>Extend Line Right</span>
-                    </label>
-                    {drawing.type === 'trendline' && (
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={drawing.extendLeft ?? false}
-                          onChange={(e) =>
-                            onUpdate({ ...drawing, extendLeft: e.target.checked })
-                          }
-                          className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
-                        />
-                        <span>Extend Line Left</span>
-                      </label>
+                    {(drawing.type === 'trendline' ||
+                      drawing.type === 'arrow' ||
+                      drawing.type === 'channel') && (
+                      <>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={drawing.extendRight ?? false}
+                            onChange={(e) =>
+                              onUpdate({ ...drawing, extendRight: e.target.checked })
+                            }
+                            className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                          />
+                          <span>Extend Line Right</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={drawing.extendLeft ?? false}
+                            onChange={(e) =>
+                              onUpdate({ ...drawing, extendLeft: e.target.checked })
+                            }
+                            className="rounded border-[#e4e4e7] text-[#2962ff] focus:ring-0"
+                          />
+                          <span>Extend Line Left</span>
+                        </label>
+                      </>
                     )}
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input
@@ -545,27 +551,38 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 </div>
               )}
 
-              {/* Fill Opacity for shapes */}
+              {/* Fill Opacity for shapes & shaded tools */}
               {(drawing.type === 'rect' ||
                 drawing.type === 'ellipse' ||
                 drawing.type === 'triangle' ||
                 drawing.type === 'channel' ||
+                drawing.type === 'pitchfork' ||
                 drawing.type === 'sector' ||
                 drawing.type === 'posforecast' ||
+                drawing.type === 'pricerange' ||
+                drawing.type === 'daterange' ||
+                drawing.type === 'datepricerange' ||
+                drawing.type === 'highlighter' ||
                 drawing.type === 'fib' ||
                 drawing.type === 'fibext') && (
                 <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-[#7a7a82]">Fill Opacity</span>
                     <span className="font-mono">
-                      {Math.round((drawing.fillOpacity ?? 0.14) * 100)}%
+                      {Math.round(
+                        (drawing.fillOpacity ?? (drawing.type === 'highlighter' ? 0.34 : 0.14)) *
+                          100
+                      )}
+                      %
                     </span>
                   </div>
                   <input
                     type="range"
                     min="0"
                     max="100"
-                    value={Math.round((drawing.fillOpacity ?? 0.14) * 100)}
+                    value={Math.round(
+                      (drawing.fillOpacity ?? (drawing.type === 'highlighter' ? 0.34 : 0.14)) * 100
+                    )}
                     onChange={(e) =>
                       onUpdate({
                         ...drawing,
@@ -579,17 +596,78 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
 
               {/* Text Note */}
               {drawing.type === 'text' && (
-                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-2">
-                  <label className="block text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
-                    Note Content
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={drawing.text ?? ''}
-                    onChange={(e) => onUpdate({ ...drawing, text: e.target.value })}
-                    className="w-full px-2.5 py-1.5 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                    placeholder="Enter chart note..."
-                  />
+                <div className="pt-3 border-t border-[#e4e4e7] dark:border-[#262629] space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-medium text-[#121212] dark:text-[#e4e4e7]">
+                      Note Content
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={drawing.text ?? ''}
+                      onChange={(e) => onUpdate({ ...drawing, text: e.target.value })}
+                      className="w-full px-2.5 py-1.5 text-xs rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      placeholder="Enter chart note..."
+                    />
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-[#7a7a82]">Font Size</span>
+                      <input
+                        type="number"
+                        min="9"
+                        max="32"
+                        step="1"
+                        value={drawing.fontSize ?? 12}
+                        onChange={(e) =>
+                          onUpdate({
+                            ...drawing,
+                            fontSize: Math.max(9, Math.min(32, parseInt(e.target.value) || 12)),
+                          })
+                        }
+                        className="w-full px-2 py-1 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#7a7a82]">Text Color</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={drawing.textColor ?? drawing.color}
+                          onChange={(e) => onUpdate({ ...drawing, textColor: e.target.value })}
+                          className="w-7 h-7 p-0 border-0 rounded bg-transparent cursor-pointer"
+                        />
+                        {drawing.textColor && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdate({ ...drawing, textColor: undefined })}
+                            className="text-[10px] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-[#7a7a82]">Background</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={drawing.backgroundColor ?? '#1e222d'}
+                          onChange={(e) => onUpdate({ ...drawing, backgroundColor: e.target.value })}
+                          className="w-7 h-7 p-0 border-0 rounded bg-transparent cursor-pointer"
+                        />
+                        {drawing.backgroundColor && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdate({ ...drawing, backgroundColor: undefined })}
+                            className="text-[10px] text-[#7a7a82] hover:text-[#121212] dark:hover:text-white cursor-pointer"
+                          >
+                            Auto
+                          </button>
+                        )}
+                      </div>
+                    </label>
+                  </div>
                 </div>
               )}
             </div>
@@ -664,89 +742,122 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 Exact Anchor Coordinates
               </div>
               <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1">
-                    <span className="text-[#7a7a82]">Point 1 Price</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={drawing.price1}
-                      onChange={(e) =>
-                        onUpdate({ ...drawing, price1: parseFloat(e.target.value) || 0 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[#7a7a82]">Point 1 Bar</span>
-                    <input
-                      type="number"
-                      value={Math.round(drawing.bar1)}
-                      onChange={(e) =>
-                        onUpdate({ ...drawing, bar1: parseInt(e.target.value) || 0 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                    />
-                  </label>
-                </div>
+                {(() => {
+                  const isOnePoint =
+                    drawing.type === 'hline' ||
+                    drawing.type === 'hray' ||
+                    drawing.type === 'vline' ||
+                    drawing.type === 'crossline' ||
+                    drawing.type === 'text' ||
+                    drawing.type === 'pricelabel' ||
+                    drawing.type === 'avwap' ||
+                    drawing.type === 'avp';
+                  const showP1Price = drawing.type !== 'vline';
+                  const showP1Bar = drawing.type !== 'hline';
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        {showP1Price && (
+                          <label className="space-y-1">
+                            <span className="text-[#7a7a82]">
+                              {isPosition ? 'Entry Price' : isOnePoint ? 'Price' : 'Point 1 Price'}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={drawing.price1}
+                              onChange={(e) =>
+                                onUpdate({ ...drawing, price1: parseFloat(e.target.value) || 0 })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                            />
+                          </label>
+                        )}
+                        {showP1Bar && (
+                          <label className="space-y-1">
+                            <span className="text-[#7a7a82]">
+                              {isOnePoint ? 'Anchor Bar' : 'Point 1 Bar'}
+                            </span>
+                            <input
+                              type="number"
+                              value={Math.round(drawing.bar1)}
+                              onChange={(e) =>
+                                onUpdate({ ...drawing, bar1: parseInt(e.target.value) || 0 })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                            />
+                          </label>
+                        )}
+                      </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="space-y-1">
-                    <span className="text-[#7a7a82]">Point 2 Price</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={drawing.price2}
-                      onChange={(e) =>
-                        onUpdate({ ...drawing, price2: parseFloat(e.target.value) || 0 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[#7a7a82]">Point 2 Bar</span>
-                    <input
-                      type="number"
-                      value={Math.round(drawing.bar2)}
-                      onChange={(e) =>
-                        onUpdate({ ...drawing, bar2: parseInt(e.target.value) || 0 })
-                      }
-                      className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                    />
-                  </label>
-                </div>
+                      {!isOnePoint && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="space-y-1">
+                            <span className="text-[#7a7a82]">
+                              {isPosition ? 'Target Price (TP)' : 'Point 2 Price'}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={drawing.price2}
+                              onChange={(e) =>
+                                onUpdate({ ...drawing, price2: parseFloat(e.target.value) || 0 })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="text-[#7a7a82]">Point 2 Bar</span>
+                            <input
+                              type="number"
+                              value={Math.round(drawing.bar2)}
+                              onChange={(e) =>
+                                onUpdate({ ...drawing, bar2: parseInt(e.target.value) || 0 })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                            />
+                          </label>
+                        </div>
+                      )}
 
-                {(typeof drawing.price3 === 'number' || isPosition) && (
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="space-y-1">
-                      <span className="text-[#7a7a82]">
-                        {isPosition ? 'Stop Loss Price' : 'Point 3 Price'}
-                      </span>
-                      <input
-                        type="number"
-                        step="any"
-                        value={isPosition ? stop : drawing.price3 ?? 0}
-                        onChange={(e) =>
-                          onUpdate({ ...drawing, price3: parseFloat(e.target.value) || 0 })
-                        }
-                        className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                      />
-                    </label>
-                    {typeof drawing.bar3 === 'number' && (
-                      <label className="space-y-1">
-                        <span className="text-[#7a7a82]">Point 3 Bar</span>
-                        <input
-                          type="number"
-                          value={Math.round(drawing.bar3)}
-                          onChange={(e) =>
-                            onUpdate({ ...drawing, bar3: parseInt(e.target.value) || 0 })
-                          }
-                          className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
-                        />
-                      </label>
-                    )}
-                  </div>
-                )}
+                      {(typeof drawing.price3 === 'number' || isPosition) && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="space-y-1">
+                            <span className="text-[#7a7a82]">
+                              {isPosition
+                                ? 'Stop Loss Price'
+                                : drawing.type === 'channel'
+                                  ? 'Channel Width (Δ Price)'
+                                  : 'Point 3 Price'}
+                            </span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={isPosition ? stop : drawing.price3 ?? 0}
+                              onChange={(e) =>
+                                onUpdate({ ...drawing, price3: parseFloat(e.target.value) || 0 })
+                              }
+                              className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                            />
+                          </label>
+                          {typeof drawing.bar3 === 'number' && (
+                            <label className="space-y-1">
+                              <span className="text-[#7a7a82]">Point 3 Bar</span>
+                              <input
+                                type="number"
+                                value={Math.round(drawing.bar3)}
+                                onChange={(e) =>
+                                  onUpdate({ ...drawing, bar3: parseInt(e.target.value) || 0 })
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs font-mono rounded border border-[#e4e4e7] dark:border-[#323236] bg-[#f4f4f6] dark:bg-[#121212] text-[#121212] dark:text-white focus:outline-none focus:border-[#2962ff]"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -852,11 +963,20 @@ export const DrawingSettingsModal: React.FC<DrawingSettingsModalProps> = ({
                 } else {
                   onUpdate({
                     ...drawing,
-                    lineWidth: 2,
+                    lineWidth: drawing.type === 'highlighter' ? 3 : 2,
                     lineStyle: 'solid',
-                    fillOpacity: 0.14,
+                    fillOpacity: drawing.type === 'highlighter' ? 0.34 : 0.14,
                     extendRight: false,
                     extendLeft: false,
+                    showStats: true,
+                    ...(isPosition ? { accountSize: 10000, riskPct: 1 } : {}),
+                    ...(drawing.type === 'frvp' || drawing.type === 'avp'
+                      ? { profileRows: 24, valueAreaPct: 70, showValueArea: true }
+                      : {}),
+                    ...(drawing.type === 'avwap' ? { showVwapBands: false, showStats: true } : {}),
+                    ...(drawing.type === 'text'
+                      ? { fontSize: 12, textColor: undefined, backgroundColor: undefined }
+                      : {}),
                   });
                 }
               }}
