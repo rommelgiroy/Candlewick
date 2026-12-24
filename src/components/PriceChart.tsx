@@ -16,6 +16,13 @@ import {
   ChevronDown,
   ChevronUp,
   Bell,
+  AlarmClockPlus,
+  Check,
+  ChevronRight,
+  Clipboard,
+  ListPlus,
+  Table2,
+  Layers,
 } from 'lucide-react';
 import { isIntradayTimeframe, timeframeToSeconds } from '../data/marketData';
 import type {
@@ -23,6 +30,7 @@ import type {
   BgColorEvent,
   ChartDrawing,
   ChartSettings,
+  ChartTemplate,
   ChartType,
   DrawingTool,
   HLineDef,
@@ -80,11 +88,14 @@ export interface ChartPositionOverlay {
 export interface ChartPendingOrderOverlay {
   id: number;
   side: 'long' | 'short';
+  triggerKind?: 'limit' | 'stop';
   limitPrice: number;
   sizeUsd: number;
   leverage?: number;
   ocoGroupId?: string;
 }
+
+let sharedCopiedDrawing: ChartDrawing | null = null;
 
 interface PositionHitTarget {
   kind:
@@ -171,6 +182,20 @@ interface PriceChartProps {
   timezone?: string;
   replayTrade?: ReplayTradeContext | null;
   onFocus?: () => void;
+  onCopyPrice?: (price: number, formatted: string) => void;
+  onAddAlertAtPrice?: (price: number) => void;
+  onPlaceOrderAtPrice?: (side: 'long' | 'short', price: number, triggerKind: 'limit' | 'stop') => void;
+  onOpenOrderTicketAtPrice?: (price: number, side: 'long' | 'short') => void;
+  defaultOrderQtyLabel?: string;
+  onOpenTableView?: () => void;
+  onOpenObjectTree?: () => void;
+  onRemoveAllIndicators?: () => void;
+  onRemoveAllDrawings?: () => void;
+  chartTemplates?: ChartTemplate[];
+  onSaveChartTemplate?: (name: string) => void;
+  onApplyChartTemplate?: (id: string) => void;
+  onDeleteChartTemplate?: (id: string) => void;
+  onResetChartTemplate?: () => void;
 }
 
 interface CameraState {
@@ -616,6 +641,20 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   timezone = 'UTC',
   replayTrade = null,
   onFocus,
+  onCopyPrice,
+  onAddAlertAtPrice,
+  onPlaceOrderAtPrice,
+  onOpenOrderTicketAtPrice,
+  defaultOrderQtyLabel = '1',
+  onOpenTableView,
+  onOpenObjectTree,
+  onRemoveAllIndicators,
+  onRemoveAllDrawings,
+  chartTemplates = [],
+  onSaveChartTemplate,
+  onApplyChartTemplate,
+  onDeleteChartTemplate,
+  onResetChartTemplate,
 }) => {
   const activeSettings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -637,6 +676,23 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     value: string;
     editingId?: string;
   } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    price: number;
+    barFloat: number;
+    barIdx: number;
+    barTime?: number;
+  } | null>(null);
+  const [showTemplateSubmenu, setShowTemplateSubmenu] = useState(false);
+  const [showSaveTemplateInput, setShowSaveTemplateInput] = useState(false);
+  const [templateNameDraft, setTemplateNameDraft] = useState('');
+  const [lockVerticalCursor, setLockVerticalCursor] = useState(false);
+  const [canPasteDrawing, setCanPasteDrawing] = useState<boolean>(() => Boolean(sharedCopiedDrawing));
+  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const lockedCursorRef = useRef<{ barFloat: number; time?: number } | null>(null);
+  const lockVerticalCursorRef = useRef(lockVerticalCursor);
+  lockVerticalCursorRef.current = lockVerticalCursor;
 
   // Throttled legend bar index for zero-jank hover updates
   const [legendIdx, setLegendIdx] = useState<number>(Math.max(0, bars.length - 1));
@@ -2680,7 +2736,8 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         const distPct = lastBarRef > 0 ? ((px - lastBarRef) / lastBarRef) * 100 : 0;
         const levTag = ord.leverage && ord.leverage > 1 ? ` ${ord.leverage}x` : '';
         const ocoTag = ord.ocoGroupId ? ' OCO' : '';
-        const label = `LIMIT ${ord.side.toUpperCase()}${levTag}${ocoTag} ${roundTagPx(px)}  (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`;
+        const kindTag = ord.triggerKind === 'stop' ? 'STOP' : 'LIMIT';
+        const label = `${kindTag} ${ord.side.toUpperCase()}${levTag}${ocoTag} ${roundTagPx(px)}  (${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%)`;
         const pill = drawLimitPill(
           label,
           PAD_LEFT + 10,
@@ -3104,8 +3161,50 @@ export const PriceChart: React.FC<PriceChartProps> = ({
       ctx.fillText(formatBarDateAt(i), x, g.h - PAD_BOTTOM / 2);
     }
 
-    // 13. Crosshair + OHLC Magnet Ring + Axis Badges
+    // 13. Crosshair + Locked Vertical Cursor Line + OHLC Magnet Ring + Axis Badges
     const hover = hoverRef.current;
+    const lockedCursor = lockedCursorRef.current;
+    let lockedBarResolved: number | null = null;
+    if (lockVerticalCursorRef.current && lockedCursor && cs.showCrosshair && bArr.length > 0) {
+      if (typeof lockedCursor.time === 'number') {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < bArr.length; i++) {
+          const dist = Math.abs(bArr[i].time - lockedCursor.time);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = i;
+          }
+        }
+        lockedBarResolved = bestIdx;
+      } else {
+        lockedBarResolved = lockedCursor.barFloat;
+      }
+      const lx = Math.round(g.xAt(lockedBarResolved)) + 0.5;
+      if (lx >= PAD_LEFT && lx <= rightEdge) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = dark ? 'rgba(228, 228, 231, 0.55)' : 'rgba(17, 17, 19, 0.45)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(lx, PAD_TOP);
+        ctx.lineTo(lx, g.h - PAD_BOTTOM);
+        ctx.stroke();
+        ctx.restore();
+
+        const lockDateTxt = formatBarDateAt(lockedBarResolved);
+        ctx.font = '11px "JetBrains Mono", monospace';
+        const ldw = Math.max(82, ctx.measureText(lockDateTxt).width + 14);
+        const lbx = Math.max(2, Math.min(rightEdge - ldw, lx - ldw / 2));
+        ctx.fillStyle = badgeBg;
+        ctx.fillRect(lbx, g.h - PAD_BOTTOM + 1, ldw, PAD_BOTTOM - 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lockDateTxt, lbx + ldw / 2, g.h - PAD_BOTTOM / 2);
+      }
+    }
+
     if (hover && dragRef.current.kind !== 'pan' && dragRef.current.kind !== 'yaxis' && dragRef.current.kind !== 'osc-resize') {
       const cx = Math.round(g.xAt(hover.barFloat)) + 0.5;
       const inPlot = hover.x >= PAD_LEFT && hover.x <= rightEdge && hover.y >= PAD_TOP && hover.y <= g.h - PAD_BOTTOM;
@@ -3114,10 +3213,12 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         ctx.setLineDash([4, 4]);
         ctx.strokeStyle = crosshairColor;
         ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(cx, PAD_TOP);
-        ctx.lineTo(cx, g.h - PAD_BOTTOM);
-        ctx.stroke();
+        if (lockedBarResolved === null) {
+          ctx.beginPath();
+          ctx.moveTo(cx, PAD_TOP);
+          ctx.lineTo(cx, g.h - PAD_BOTTOM);
+          ctx.stroke();
+        }
 
         const cy = Math.round(g.yAt(hover.price)) + 0.5;
         if (cy >= PAD_TOP && cy <= priceBottom) {
@@ -3139,17 +3240,19 @@ export const PriceChart: React.FC<PriceChartProps> = ({
           ctx.restore();
         }
 
-        // X-axis date badge
-        const dateTxt = formatBarDateAt(hover.barFloat);
-        ctx.font = '11px "JetBrains Mono", monospace';
-        const dw = Math.max(82, ctx.measureText(dateTxt).width + 14);
-        const bx = Math.max(2, Math.min(rightEdge - dw, cx - dw / 2));
-        ctx.fillStyle = badgeBg;
-        ctx.fillRect(bx, g.h - PAD_BOTTOM + 1, dw, PAD_BOTTOM - 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(dateTxt, bx + dw / 2, g.h - PAD_BOTTOM / 2);
+        // X-axis date badge (only draw hover date badge if vertical cursor is not locked elsewhere)
+        if (lockedBarResolved === null) {
+          const dateTxt = formatBarDateAt(hover.barFloat);
+          ctx.font = '11px "JetBrains Mono", monospace';
+          const dw = Math.max(82, ctx.measureText(dateTxt).width + 14);
+          const bx = Math.max(2, Math.min(rightEdge - dw, cx - dw / 2));
+          ctx.fillStyle = badgeBg;
+          ctx.fillRect(bx, g.h - PAD_BOTTOM + 1, dw, PAD_BOTTOM - 2);
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(dateTxt, bx + dw / 2, g.h - PAD_BOTTOM / 2);
+        }
 
         // Magnet snap ring indicator
         if (hover.snapped && cy >= PAD_TOP && cy <= priceBottom) {
@@ -3387,10 +3490,68 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   const commitDrawingRef = useRef<(d: ChartDrawing) => void>(() => {});
 
   // Delete / Escape / Enter keyboard shortcuts for drawings
+  const pasteCopiedDrawing = useCallback(
+    (targetBarFloat?: number, targetPrice?: number) => {
+      if (!sharedCopiedDrawing) return;
+      const src = sharedCopiedDrawing;
+      const fallbackBar =
+        hoverRef.current?.barFloat ??
+        Math.max(0, dataRef.current.bars.length - 10);
+      const fallbackPrice =
+        hoverRef.current?.price ??
+        (dataRef.current.bars[dataRef.current.bars.length - 1]?.close ?? src.price1);
+      const destBar = targetBarFloat ?? fallbackBar;
+      const destPrice = targetPrice ?? fallbackPrice;
+      const dBar = destBar - src.bar1;
+      const dPrice = destPrice - src.price1;
+      const cloned: ChartDrawing = {
+        ...src,
+        id: `d-${Date.now()}`,
+        locked: false,
+        time1: undefined,
+        time2: undefined,
+        time3: undefined,
+        pointsTime: undefined,
+        bar1: src.bar1 + dBar,
+        price1: src.price1 + dPrice,
+        bar2: src.bar2 + dBar,
+        price2: src.price2 + dPrice,
+        ...(typeof src.bar3 === 'number' ? { bar3: src.bar3 + dBar } : {}),
+        ...(typeof src.price3 === 'number' ? { price3: src.price3 + dPrice } : {}),
+        ...(src.points
+          ? {
+              points: src.points.map((pt) => ({
+                bar: pt.bar + dBar,
+                price: pt.price + dPrice,
+              })),
+            }
+          : {}),
+      };
+      commitDrawingRef.current(cloned);
+      scheduleRender();
+    },
+    [scheduleRender]
+  );
+
+  // Close context menu on outside click
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+        setShowTemplateSubmenu(false);
+        setShowSaveTemplateInput(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [contextMenu]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (textModal) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) {
+        if (e.key === 'Escape' && contextMenu) setContextMenu(null);
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
@@ -3417,16 +3578,57 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         });
         scheduleRender();
       } else if (e.key === 'Escape') {
+        setContextMenu(null);
+        setShowTemplateSubmenu(false);
+        setShowSaveTemplateInput(false);
         draftRef.current = null;
         pathPointsRef.current = [];
         measureRef.current = null;
         setSelectedId(null);
         scheduleRender();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedId) {
+        const d = dataRef.current.drawings.find((x) => x.id === selectedId);
+        if (d) {
+          sharedCopiedDrawing = { ...d };
+          setCanPasteDrawing(true);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && sharedCopiedDrawing && hoverRef.current) {
+        e.preventDefault();
+        pasteCopiedDrawing(hoverRef.current.barFloat, hoverRef.current.price);
+      } else if (hoverRef.current && e.altKey && !e.ctrlKey && !e.metaKey) {
+        const k = e.key.toLowerCase();
+        const hPrice = hoverRef.current.price;
+        const lastPx = dataRef.current.bars[dataRef.current.bars.length - 1]?.close ?? hPrice;
+        if (k === 'r' && !e.shiftKey) {
+          e.preventDefault();
+          stopInertia();
+          cameraRef.current.start = Math.max(0, dataRef.current.bars.length - Math.min(dataRef.current.bars.length, 150));
+          cameraRef.current.end = dataRef.current.bars.length - 1 + DEFAULT_RIGHT_OFFSET;
+          cameraRef.current.manualMin = null;
+          cameraRef.current.manualMax = null;
+          setAutoScale(true);
+          onClearFocus?.();
+          scheduleRender();
+        } else if (k === 'a' && !e.shiftKey) {
+          e.preventDefault();
+          onAddAlertAtPrice?.(hPrice);
+        } else if (k === 's' && e.shiftKey) {
+          e.preventDefault();
+          onPlaceOrderAtPrice?.('short', hPrice, hPrice >= lastPx ? 'limit' : 'stop');
+        } else if (k === 'b' && e.shiftKey) {
+          e.preventDefault();
+          onPlaceOrderAtPrice?.('long', hPrice, hPrice <= lastPx ? 'limit' : 'stop');
+        }
+      } else if (hoverRef.current && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        const hPrice = hoverRef.current.price;
+        const lastPx = dataRef.current.bars[dataRef.current.bars.length - 1]?.close ?? hPrice;
+        onOpenOrderTicketAtPrice?.(hPrice, hPrice < lastPx ? 'long' : 'short');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedId, textModal, scheduleRender]);
+  }, [selectedId, textModal, contextMenu, scheduleRender, pasteCopiedDrawing, stopInertia, onClearFocus, onAddAlertAtPrice, onPlaceOrderAtPrice, onOpenOrderTicketAtPrice]);
 
   // ResizeObserver
   useEffect(() => {
@@ -3449,6 +3651,7 @@ export const PriceChart: React.FC<PriceChartProps> = ({
     if (!canvas) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      setContextMenu(null);
       stopInertia();
       const rect = canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
@@ -3536,8 +3739,40 @@ export const PriceChart: React.FC<PriceChartProps> = ({
   }, []);
   commitDrawingRef.current = commitDrawing;
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dataRef.current.onFocus?.();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const g = getCoords();
+    const clampedX = Math.max(PAD_LEFT, Math.min(g.w - PAD_RIGHT, x));
+    const clampedY = Math.max(PAD_TOP, Math.min(PAD_TOP + g.priceH, y));
+    const pt = resolvePoint(clampedX, clampedY, false);
+    const clampedIdx = Math.max(0, Math.min(dataRef.current.bars.length - 1, Math.round(pt.barFloat)));
+    const barTime = dataRef.current.bars[clampedIdx]?.time;
+    setShowTemplateSubmenu(false);
+    setShowSaveTemplateInput(false);
+    setTemplateNameDraft('');
+    setCanPasteDrawing(Boolean(sharedCopiedDrawing));
+    setContextMenu({
+      x,
+      y,
+      price: pt.price,
+      barFloat: pt.barFloat,
+      barIdx: pt.barIdx,
+      barTime,
+    });
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     dataRef.current.onFocus?.();
+    if (e.button === 0 && contextMenu) {
+      setContextMenu(null);
+      setShowTemplateSubmenu(false);
+      setShowSaveTemplateInput(false);
+    }
     if (e.button !== 0 && e.button !== 1) return;
     stopInertia();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -5107,12 +5342,421 @@ export const PriceChart: React.FC<PriceChartProps> = ({
         auto
       </button>
 
+      {/* TradingView-style Right-Click Context Menu */}
+      {contextMenu && (() => {
+        const containerW = sizeRef.current.width || 900;
+        const containerH = sizeRef.current.height || 460;
+        const menuWidth = 276;
+        const estimatedHeight = 456;
+        const menuLeft = Math.max(6, Math.min(Math.max(6, containerW - menuWidth - 6), contextMenu.x));
+        const menuTop = Math.max(6, Math.min(Math.max(6, containerH - estimatedHeight - 6), contextMenu.y));
+        const submenuLeft = menuLeft + menuWidth + 206 > containerW;
+
+        const cleanSym = getDisplaySymbol(symbol);
+        const fmtPrice = formatPrice(contextMenu.price);
+        const currentPx = bars[bars.length - 1]?.close ?? contextMenu.price;
+        const clickedAbove = contextMenu.price >= currentPx;
+        const closeMenu = () => {
+          setContextMenu(null);
+          setShowTemplateSubmenu(false);
+          setShowSaveTemplateInput(false);
+        };
+
+        return (
+          <div
+            ref={contextMenuRef}
+            onMouseDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            style={{ left: `${menuLeft}px`, top: `${menuTop}px`, width: `${menuWidth}px` }}
+            className="absolute z-40 rounded-lg border border-[#e4e4e7] dark:border-[#2d2d32] bg-white/98 dark:bg-[#1e1e22]/98 text-[#18181b] dark:text-[#e4e4e7] shadow-2xl py-1 text-[12.5px] select-none backdrop-blur-xs"
+          >
+            {/* Reset chart view */}
+            <button
+              type="button"
+              onClick={() => {
+                resetView();
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <RotateCcw className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Reset chart view</span>
+              </span>
+              <span className="text-[11px] font-mono text-[#71717a] shrink-0">Alt + R</span>
+            </button>
+
+            <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+
+            {/* Copy price */}
+            <button
+              type="button"
+              onClick={() => {
+                const rawStr = fmtPrice.replace(/,/g, '');
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(rawStr).catch(() => {});
+                }
+                onCopyPrice?.(contextMenu.price, fmtPrice);
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Copy className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Copy price {fmtPrice}</span>
+              </span>
+            </button>
+
+            {/* Paste drawing */}
+            <button
+              type="button"
+              disabled={!canPasteDrawing}
+              onClick={() => {
+                if (canPasteDrawing) {
+                  pasteCopiedDrawing(contextMenu.barFloat, contextMenu.price);
+                }
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Clipboard className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Paste</span>
+              </span>
+              <span className="text-[11px] font-mono text-[#71717a] shrink-0">Ctrl + V</span>
+            </button>
+
+            <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+
+            {/* Add alert */}
+            <button
+              type="button"
+              onClick={() => {
+                onAddAlertAtPrice?.(contextMenu.price);
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <AlarmClockPlus className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">
+                  Add alert on {cleanSym} at {fmtPrice}...
+                </span>
+              </span>
+              <span className="text-[11px] font-mono text-[#71717a] shrink-0">Alt + A</span>
+            </button>
+
+            {/* Quick Limit Order (Sell Limit above market / Buy Limit below market) */}
+            <button
+              type="button"
+              onClick={() => {
+                onPlaceOrderAtPrice?.(clickedAbove ? 'short' : 'long', contextMenu.price, 'limit');
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                {clickedAbove ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#e53945] shrink-0" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5 text-[#0fa981] shrink-0" />
+                )}
+                <span className="truncate">
+                  {clickedAbove ? 'Sell' : 'Buy'} {defaultOrderQtyLabel} {cleanSym} @ {fmtPrice} limit
+                </span>
+              </span>
+              <span className="text-[11px] font-mono text-[#71717a] shrink-0">
+                {clickedAbove ? 'Alt + Shift + S' : 'Alt + Shift + B'}
+              </span>
+            </button>
+
+            {/* Quick Stop Order (Buy Stop above market / Sell Stop below market) */}
+            <button
+              type="button"
+              onClick={() => {
+                onPlaceOrderAtPrice?.(clickedAbove ? 'long' : 'short', contextMenu.price, 'stop');
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                {clickedAbove ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-[#0fa981] shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-[#e53945] shrink-0" />
+                )}
+                <span className="truncate">
+                  {clickedAbove ? 'Buy' : 'Sell'} {defaultOrderQtyLabel} {cleanSym} @ {fmtPrice} stop
+                </span>
+              </span>
+            </button>
+
+            {/* Add order ticket */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenOrderTicketAtPrice?.(contextMenu.price, clickedAbove ? 'short' : 'long');
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <ListPlus className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">
+                  Add order on {cleanSym} at {fmtPrice}...
+                </span>
+              </span>
+              <span className="text-[11px] font-mono text-[#71717a] shrink-0">Shift + T</span>
+            </button>
+
+            <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+
+            {/* Lock vertical cursor line by time */}
+            <button
+              type="button"
+              onClick={() => {
+                if (lockVerticalCursor) {
+                  lockedCursorRef.current = null;
+                  setLockVerticalCursor(false);
+                } else {
+                  lockedCursorRef.current = {
+                    barFloat: contextMenu.barFloat,
+                    time: contextMenu.barTime,
+                  };
+                  setLockVerticalCursor(true);
+                }
+                scheduleRender();
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <span className="w-3.5 h-3.5 inline-flex items-center justify-center shrink-0">
+                  {lockVerticalCursor && <Check className="w-3.5 h-3.5 text-[#2962ff]" />}
+                </span>
+                <span className="truncate">Lock vertical cursor line by time</span>
+              </span>
+            </button>
+
+            <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+
+            {/* Table view */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenTableView?.();
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Table2 className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Table view</span>
+              </span>
+            </button>
+
+            {/* Object tree */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenObjectTree?.();
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Layers className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Object tree</span>
+              </span>
+            </button>
+
+            {/* Chart template submenu */}
+            <div
+              className="relative"
+              onMouseEnter={() => setShowTemplateSubmenu(true)}
+              onMouseLeave={() => {
+                if (!showSaveTemplateInput) setShowTemplateSubmenu(false);
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setShowTemplateSubmenu((v) => !v)}
+                className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+              >
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Chart template</span>
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 text-[#71717a] shrink-0" />
+              </button>
+
+              {showTemplateSubmenu && (
+                <div
+                  style={submenuLeft ? { right: '100%', marginRight: '2px' } : { left: '100%', marginLeft: '2px' }}
+                  className="absolute top-0 w-52 rounded-lg border border-[#e4e4e7] dark:border-[#2d2d32] bg-white/98 dark:bg-[#1e1e22]/98 shadow-2xl py-1 z-50"
+                >
+                  {showSaveTemplateInput ? (
+                    <div className="px-2.5 py-1.5 flex items-center gap-1">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={templateNameDraft}
+                        onChange={(e) => setTemplateNameDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && templateNameDraft.trim()) {
+                            onSaveChartTemplate?.(templateNameDraft.trim());
+                            closeMenu();
+                          } else if (e.key === 'Escape') {
+                            setShowSaveTemplateInput(false);
+                          }
+                        }}
+                        placeholder="Template name..."
+                        className="flex-1 min-w-0 px-2 py-1 text-xs rounded bg-[#f4f4f6] dark:bg-[#121215] border border-[#2962ff] text-[#111113] dark:text-white focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (templateNameDraft.trim()) {
+                            onSaveChartTemplate?.(templateNameDraft.trim());
+                            closeMenu();
+                          }
+                        }}
+                        className="px-2 py-1 text-[11px] font-semibold bg-[#2962ff] text-white rounded cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowSaveTemplateInput(true);
+                        setTemplateNameDraft(`Template ${chartTemplates.length + 1}`);
+                      }}
+                      className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer"
+                    >
+                      Save As...
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetChartTemplate?.();
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer"
+                  >
+                    Apply Default
+                  </button>
+
+                  {chartTemplates.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+                      {chartTemplates.map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onApplyChartTemplate?.(tpl.id);
+                              closeMenu();
+                            }}
+                            className="flex-1 min-w-0 text-left truncate cursor-pointer"
+                          >
+                            {tpl.name}
+                          </button>
+                          {onDeleteChartTemplate && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteChartTemplate(tpl.id);
+                              }}
+                              title={`Delete ${tpl.name}`}
+                              className="p-0.5 text-[#71717a] hover:text-[#e53945] cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Remove indicators / drawings */}
+            {(totalOverlayCount > 0 || drawings.length > 0) && (
+              <>
+                <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+                {totalOverlayCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRemoveAllIndicators?.();
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        Remove {totalOverlayCount} {totalOverlayCount === 1 ? 'indicator' : 'indicators'}
+                      </span>
+                    </span>
+                  </button>
+                )}
+                {drawings.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRemoveAllDrawings?.();
+                      closeMenu();
+                    }}
+                    className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
+                        Remove {drawings.length} {drawings.length === 1 ? 'drawing' : 'drawings'}
+                      </span>
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
+
+            <div className="my-1 border-t border-[#e4e4e7] dark:border-[#2d2d32]" />
+
+            {/* Settings */}
+            <button
+              type="button"
+              onClick={() => {
+                onOpenChartSettings?.();
+                closeMenu();
+              }}
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 hover:bg-[#f4f4f6] dark:hover:bg-[#2a2a30] cursor-pointer text-left"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Settings className="w-3.5 h-3.5 text-[#71717a] dark:text-[#9a9aa2] shrink-0" />
+                <span className="truncate">Settings...</span>
+              </span>
+            </button>
+          </div>
+        );
+      })()}
+
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onContextMenu={handleContextMenu}
         onPointerLeave={() => {
           oscHoverIdxRef.current = null;
           if (dragRef.current.kind === 'none') {

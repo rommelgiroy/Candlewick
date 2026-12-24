@@ -962,6 +962,7 @@ export function placePaperLimitOrder(
     symbol: string;
     exchange: CcxtExchangeId;
     side: LivePaperSide;
+    triggerKind?: 'limit' | 'stop';
     limitPrice: number;
     sizeUsd: number;
     leverage?: number;
@@ -977,6 +978,7 @@ export function placePaperLimitOrder(
     symbol,
     exchange,
     side,
+    triggerKind = 'limit',
     limitPrice,
     sizeUsd,
     leverage: rawLev = 1,
@@ -1004,6 +1006,7 @@ export function placePaperLimitOrder(
     symbol,
     exchange,
     side,
+    ...(triggerKind === 'stop' ? { triggerKind: 'stop' as const } : {}),
     limitPrice,
     sizeUsd,
     leverage,
@@ -1163,9 +1166,12 @@ export function evaluatePaperTriggers(
           ? Math.max(sellCheck, tick.high)
           : sellCheck;
 
-      const triggered =
-        (ord.side === 'long' && lowCheck <= ord.limitPrice) ||
-        (ord.side === 'short' && highCheck >= ord.limitPrice);
+      const isStop = ord.triggerKind === 'stop';
+      const triggered = isStop
+        ? (ord.side === 'long' && highCheck >= ord.limitPrice) ||
+          (ord.side === 'short' && lowCheck <= ord.limitPrice)
+        : (ord.side === 'long' && lowCheck <= ord.limitPrice) ||
+          (ord.side === 'short' && highCheck >= ord.limitPrice);
       if (!triggered) {
         remaining.push(ord);
         continue;

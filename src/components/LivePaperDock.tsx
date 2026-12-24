@@ -409,7 +409,7 @@ export const LivePaperDock: React.FC<LivePaperDockProps> = ({
                           {getDisplaySymbol(ord.symbol)}
                         </button>
                         <span className="ml-1.5 text-[10px] text-[#7a7a82]">
-                          {ord.leverage ?? 1}x{ord.ocoGroupId ? ' · OCO' : ''}
+                          {ord.leverage ?? 1}x{ord.triggerKind === 'stop' ? ' · STOP' : ''}{ord.ocoGroupId ? ' · OCO' : ''}
                         </span>
                       </td>
                       <td

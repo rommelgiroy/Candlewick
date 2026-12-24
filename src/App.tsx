@@ -86,6 +86,7 @@ import type {
   PaperTicketPreset,
   JournalDayMeta,
   JournalMetaMap,
+  ChartTemplate,
 } from './types/trading';
 import {
   clearDeletedBuiltInStrategies,
@@ -141,6 +142,7 @@ import { HistoricalDataModal } from './components/HistoricalDataModal';
 import { MarketScannerView } from './components/MarketScannerView';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { TradeJournalView } from './components/TradeJournalView';
+import { TableViewModal } from './components/TableViewModal';
 import { loadJournalMetaMap, saveJournalMetaMap } from './utils/journal';
 import { getDisplaySymbol } from './utils/marketSpecs';
 import {
@@ -567,6 +569,17 @@ export default function App() {
       return [];
     }
   });
+  const [chartTemplates, setChartTemplates] = useState<ChartTemplate[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('pinebench.chart_templates.v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [showTableView, setShowTableView] = useState(false);
   const gridContainerRef = useRef<HTMLDivElement>(null);
   const splitDragRef = useRef<{ axis: 'x' | 'y' | null }>({ axis: null });
 
@@ -912,7 +925,7 @@ export default function App() {
             close: snap.last,
             volume: 0,
           };
-          const nextBars = bars.length >= 5000 ? [...bars.slice(-4999), nextBar] : [...bars, nextBar];
+          const nextBars = bars.length >= 10000 ? [...bars.slice(-9999), nextBar] : [...bars, nextBar];
           return { ...prev, bars: nextBars };
         }
 
@@ -951,7 +964,7 @@ export default function App() {
             const merged = [...keptHead, ...fresh.bars];
             return {
               ...prev,
-              bars: merged.length > 5000 ? merged.slice(-5000) : merged,
+              bars: merged.length > 10000 ? merged.slice(-10000) : merged,
             };
           });
         });
@@ -1271,6 +1284,7 @@ export default function App() {
     (opts: {
       side: LivePaperSide;
       orderType: LivePaperOrderType;
+      triggerKind?: 'limit' | 'stop';
       sizeUsd: number;
       leverage?: number;
       limitPrice?: number;
@@ -1316,6 +1330,7 @@ export default function App() {
           symbol: dataset.symbol,
           exchange,
           side: opts.side,
+          triggerKind: opts.triggerKind ?? 'limit',
           limitPrice: opts.limitPrice ?? 0,
           sizeUsd: opts.sizeUsd,
           leverage: lev,
@@ -1334,9 +1349,10 @@ export default function App() {
           setDockCollapsed(false);
           setDockTab('paper');
         }
+        const kindLabel = opts.triggerKind === 'stop' ? 'Stop' : 'Limit';
         showToast(
           'success',
-          `Limit ${opts.side.toUpperCase()} (${lev}x) placed on ${getDisplaySymbol(dataset.symbol)} @ ${opts.limitPrice}`
+          `${kindLabel} ${opts.side.toUpperCase()} (${lev}x) placed on ${getDisplaySymbol(dataset.symbol)} @ ${opts.limitPrice}`
         );
         return;
       }
@@ -2292,6 +2308,51 @@ export default function App() {
     setGridTemplates((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('pinebench.chart_templates.v1', JSON.stringify(chartTemplates));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [chartTemplates]);
+
+  const handleSaveChartTemplate = useCallback(
+    (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      const tpl: ChartTemplate = {
+        id: `ctpl-${Date.now()}`,
+        name: clean,
+        settings: { ...chartSettings },
+        quickIndicators: quickIndicators.map((q) => ({ ...q, params: { ...q.params } })),
+        createdAt: Date.now(),
+      };
+      setChartTemplates((prev) => [tpl, ...prev].slice(0, 16));
+      showToast('success', `Saved chart template "${clean}"`);
+    },
+    [chartSettings, quickIndicators, showToast]
+  );
+
+  const handleApplyChartTemplate = useCallback(
+    (id: string) => {
+      const tpl = chartTemplates.find((t) => t.id === id);
+      if (!tpl) return;
+      setChartSettings({ ...tpl.settings });
+      setQuickIndicators(tpl.quickIndicators.map((q) => ({ ...q, params: { ...q.params } })));
+      showToast('info', `Applied chart template "${tpl.name}"`);
+    },
+    [chartTemplates, showToast]
+  );
+
+  const handleDeleteChartTemplate = useCallback((id: string) => {
+    setChartTemplates((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleResetChartTemplate = useCallback(() => {
+    setChartSettings(DEFAULT_CHART_SETTINGS);
+    showToast('info', 'Applied default chart template');
+  }, [showToast]);
+
   // Global keyboard shortcuts (?, Shift+B/S/F/E/1/2/3)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2762,6 +2823,7 @@ export default function App() {
       pendingOrders={activeSymbolPendingOrders.map((o) => ({
         id: o.id,
         side: o.side,
+        triggerKind: o.triggerKind,
         limitPrice: o.limitPrice,
         sizeUsd: o.sizeUsd,
         leverage: o.leverage,
@@ -2790,6 +2852,60 @@ export default function App() {
       timezone={timezone}
       replayTrade={replayActive && replayTrade?.symbol === dataset.symbol ? replayTrade : null}
       onFocus={() => setFocusedPaneId('pane-0')}
+      onCopyPrice={(_p, formatted) => showToast('info', `Copied price ${formatted}`)}
+      onAddAlertAtPrice={(price) => {
+        setShowWorkspace(false);
+        setShowPaperTicket(false);
+        setAlertPrefill({
+          kind: 'price',
+          symbol: dataset.symbol,
+          targetValue: price,
+        });
+        setRightDrawer('alerts');
+      }}
+      onPlaceOrderAtPrice={(side, price, triggerKind) => {
+        const sizeUsd = Math.max(25, Math.round(paperAccountRef.current.cashBalance * 0.1));
+        handlePlaceLivePaperOrder({
+          side,
+          orderType: 'limit',
+          triggerKind,
+          limitPrice: price,
+          sizeUsd,
+          leverage: 1,
+        });
+      }}
+      onOpenOrderTicketAtPrice={(price, side) => {
+        setShowWorkspace(false);
+        setShowJournal(false);
+        setPaperTicketPreset({
+          side,
+          orderType: 'limit',
+          limitPrice: price,
+          seq: Date.now(),
+        });
+        setShowPaperTicket(true);
+      }}
+      defaultOrderQtyLabel="1"
+      onOpenTableView={() => setShowTableView(true)}
+      onOpenObjectTree={() => {
+        setShowWorkspace(false);
+        setShowPaperTicket(false);
+        setRightDrawer('layers');
+      }}
+      onRemoveAllIndicators={() => {
+        setQuickIndicators([]);
+        setStrategyOnChart(false);
+        setFocusedTradeId(null);
+        showToast('info', 'Removed indicators from chart');
+      }}
+      onRemoveAllDrawings={() => {
+        handleClearDrawings(dataset.symbol);
+      }}
+      chartTemplates={chartTemplates}
+      onSaveChartTemplate={handleSaveChartTemplate}
+      onApplyChartTemplate={handleApplyChartTemplate}
+      onDeleteChartTemplate={handleDeleteChartTemplate}
+      onResetChartTemplate={handleResetChartTemplate}
     />
   );
 
@@ -3022,6 +3138,34 @@ export default function App() {
                   onCreateAlertFromDrawing={handleCreateAlertFromDrawing}
                   onOpenChartSettings={() => setShowSettingsModal(true)}
                   timezone={timezone}
+                  onCopyPrice={(_p, formatted) => showToast('info', `Copied price ${formatted}`)}
+                  onAddAlertAtPrice={(sym, price) => {
+                    setShowWorkspace(false);
+                    setShowPaperTicket(false);
+                    setAlertPrefill({
+                      kind: 'price',
+                      symbol: sym,
+                      targetValue: price,
+                    });
+                    setRightDrawer('alerts');
+                  }}
+                  onOpenObjectTree={() => {
+                    setShowWorkspace(false);
+                    setShowPaperTicket(false);
+                    setRightDrawer('layers');
+                  }}
+                  onRemoveAllIndicators={() => {
+                    setQuickIndicators([]);
+                    setStrategyOnChart(false);
+                    setFocusedTradeId(null);
+                    showToast('info', 'Removed indicators from chart');
+                  }}
+                  onRemoveAllDrawings={handleClearDrawings}
+                  chartTemplates={chartTemplates}
+                  onSaveChartTemplate={handleSaveChartTemplate}
+                  onApplyChartTemplate={handleApplyChartTemplate}
+                  onDeleteChartTemplate={handleDeleteChartTemplate}
+                  onResetChartTemplate={handleResetChartTemplate}
                 />
               );
             })}
@@ -5397,6 +5541,18 @@ export default function App() {
           timezone={timezone}
           onChangeTimezone={handleSelectTimezone}
           onClose={() => setShowSettingsModal(false)}
+        />
+      )}
+
+      {/* OHLCV & Indicator Table View Modal */}
+      {showTableView && (
+        <TableViewModal
+          symbol={dataset.symbol}
+          timeframe={dataset.interval}
+          timezone={timezone}
+          bars={primaryTransformed.bars}
+          plots={pane0HideIndicators ? EMPTY_PLOTS : mergedPlots}
+          onClose={() => setShowTableView(false)}
         />
       )}
 

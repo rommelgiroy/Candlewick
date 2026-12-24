@@ -17,6 +17,7 @@ import type {
   ChartDrawing,
   ChartPaneConfig,
   ChartSettings,
+  ChartTemplate,
   DateRange,
   DrawingTool,
   HLineDef,
@@ -219,6 +220,16 @@ interface SplitChartPaneProps {
   onToggleQuickIndicatorVisible?: (id: string) => void;
   onOpenQuickIndicatorSettings?: (id: string) => void;
   onRemoveQuickIndicator?: (id: string) => void;
+  onCopyPrice?: (price: number, formatted: string) => void;
+  onAddAlertAtPrice?: (symbol: string, price: number) => void;
+  onOpenObjectTree?: () => void;
+  onRemoveAllIndicators?: () => void;
+  onRemoveAllDrawings?: (symbol: string) => void;
+  chartTemplates?: ChartTemplate[];
+  onSaveChartTemplate?: (name: string) => void;
+  onApplyChartTemplate?: (id: string) => void;
+  onDeleteChartTemplate?: (id: string) => void;
+  onResetChartTemplate?: () => void;
 }
 
 export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
@@ -261,6 +272,16 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
   onToggleQuickIndicatorVisible,
   onOpenQuickIndicatorSettings,
   onRemoveQuickIndicator,
+  onCopyPrice,
+  onAddAlertAtPrice,
+  onOpenObjectTree,
+  onRemoveAllIndicators,
+  onRemoveAllDrawings,
+  chartTemplates,
+  onSaveChartTemplate,
+  onApplyChartTemplate,
+  onDeleteChartTemplate,
+  onResetChartTemplate,
 }) => {
   const [dataset, setDataset] = useState<MarketDataset | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -416,7 +437,7 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             const firstFreshTime = fresh.bars[0]?.time ?? Infinity;
             const keptHead = prev.bars.filter((b) => b.time < firstFreshTime);
             const merged = [...keptHead, ...fresh.bars];
-            return { ...prev, bars: merged.length > 5000 ? merged.slice(-5000) : merged };
+            return { ...prev, bars: merged.length > 10000 ? merged.slice(-10000) : merged };
           });
         })
         .catch(() => {
@@ -640,6 +661,20 @@ export const SplitChartPane: React.FC<SplitChartPaneProps> = ({
             compact
             hideFavoriteBar
             timezone={timezone}
+            onCopyPrice={onCopyPrice}
+            onAddAlertAtPrice={
+              onAddAlertAtPrice ? (p) => onAddAlertAtPrice(pane.symbol, p) : undefined
+            }
+            onOpenObjectTree={onOpenObjectTree}
+            onRemoveAllIndicators={onRemoveAllIndicators}
+            onRemoveAllDrawings={
+              onRemoveAllDrawings ? () => onRemoveAllDrawings(pane.symbol) : undefined
+            }
+            chartTemplates={chartTemplates}
+            onSaveChartTemplate={onSaveChartTemplate}
+            onApplyChartTemplate={onApplyChartTemplate}
+            onDeleteChartTemplate={onDeleteChartTemplate}
+            onResetChartTemplate={onResetChartTemplate}
           />
         )}
       </div>

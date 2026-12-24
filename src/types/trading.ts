@@ -622,6 +622,7 @@ export interface LivePaperOrder {
   symbol: string;
   exchange: CcxtExchangeId;
   side: LivePaperSide;
+  triggerKind?: 'limit' | 'stop';
   limitPrice: number;
   sizeUsd: number; // notional USD exposure
   leverage?: number;
@@ -731,6 +732,14 @@ export interface GridWorkspaceTemplate {
   splitRatioY: number;
   sync: GridSyncOptions;
   panes: ChartPaneConfig[];
+  createdAt: number;
+}
+
+export interface ChartTemplate {
+  id: string;
+  name: string;
+  settings: ChartSettings;
+  quickIndicators: QuickIndicatorInstance[];
   createdAt: number;
 }
 

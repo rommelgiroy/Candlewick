@@ -158,7 +158,7 @@ const INTRADAY_TIMEFRAMES = new Set([
   '12h',
 ]);
 
-const MAX_OHLCV_LIMIT = 5000;
+const MAX_OHLCV_LIMIT = 10000;
 const TIMEFRAME_MS: Record<string, number> = {
   '1m': 60_000,
   '3m': 180_000,
@@ -353,7 +353,7 @@ async function createApp() {
           appendRows(rawCandles);
         }
       } else {
-        const MAX_PAGES = 16;
+        const MAX_PAGES = 24;
         const tfMs = timeframeToMs(timeframe);
         if (sinceMs !== undefined) {
           let cursorMs = sinceMs;

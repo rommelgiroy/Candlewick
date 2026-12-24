@@ -192,7 +192,7 @@ export function generateReferenceDataset(
   const isCrypto = preset.assetClass === 'Crypto';
   const isFx = preset.assetClass === 'Forex';
   const tfSec = timeframeToSeconds(interval);
-  const count = 300;
+  const count = 10000;
   const nowSec = Math.floor(Date.now() / 1000);
   const alignedEnd = Math.floor(nowSec / tfSec) * tfSec;
   const startSec = alignedEnd - (count - 1) * tfSec;
@@ -425,7 +425,7 @@ export async function fetchMarketDataset(
   range: DateRange,
   exchange: CcxtExchangeId = 'binance',
   sinceMs?: number,
-  limit = 5000
+  limit = 10000
 ): Promise<MarketDataset> {
   const cleanSymbol = symbol.trim().toUpperCase() || 'BTC/USDT';
 
